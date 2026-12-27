@@ -503,3 +503,4 @@ class ReportDocument(BaseModel):
     disclaimer: str = "本报告由 AI 辅助分析，仅基于样本，不代表全平台；请在决策前核实原始信息。"
     prompt_version: str = ""
     llm: ReportLLMInfo = Field(default_factory=ReportLLMInfo)
+    ai_generation: dict[str, Any] = Field(default_factory=dict)

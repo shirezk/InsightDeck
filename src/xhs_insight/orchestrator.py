@@ -59,7 +59,7 @@ from .pipeline.demo_analyzer import DemoRuleWriter
 from .pipeline.importer import ImportResult, ManualImporter
 from .pipeline.normalize import Normalizer
 from .pipeline.quality import evaluate_quality
-from .pipeline.relevance import filter_relevant_corpus
+from .pipeline.relevance import company_search_keywords, filter_relevant_corpus
 from .pipeline.report import (
     build_document,
     build_platform_matrix,
@@ -576,10 +576,59 @@ class Orchestrator:
                 deadline=source_deadline,
             )
 
-        notes: list[Note] = await call(
-            lambda: adapter.search_notes(request.keyword, request.max_notes),
-            search_timeout,
-        )
+        search_keywords = [request.keyword]
+        if request.template_id == "company_reputation":
+            params = request.template_params if isinstance(request.template_params, dict) else {}
+            raw_aliases = params.get("company_aliases")
+            aliases = raw_aliases if isinstance(raw_aliases, list) else ([raw_aliases] if raw_aliases else [])
+            expanded = company_search_keywords(
+                params.get("company_name") or request.keyword,
+                aliases,
+                job_role=params.get("job_role") or "",
+                existing_keyword=request.keyword,
+                limit=4,
+            )
+            if expanded:
+                search_keywords = expanded
+        notes: list[Note] = []
+        if len(search_keywords) <= 1:
+            notes = await call(
+                lambda: adapter.search_notes(search_keywords[0], request.max_notes),
+                search_timeout,
+            )
+        else:
+            seen_note_keys: set[tuple[str, str]] = set()
+            for keyword_index, keyword in enumerate(search_keywords):
+                if len(notes) >= request.max_notes or source_deadline.expired():
+                    break
+                try:
+                    batch = await call(
+                        lambda kw=keyword: adapter.search_notes(kw, request.max_notes),
+                        search_timeout,
+                    )
+                except LocalRateLimited:
+                    raise
+                except Exception as exc:  # noqa: BLE001
+                    if notes:
+                        self.logger.log(
+                            "company_keyword_search_partial",
+                            source_id=src.id,
+                            keyword=keyword,
+                            error_type=type(exc).__name__,
+                            kept_notes=len(notes),
+                        )
+                        break
+                    raise
+                for note in batch:
+                    key = ((note.platform or "xiaohongshu").strip().lower(), note.note_id)
+                    if key in seen_note_keys:
+                        continue
+                    seen_note_keys.add(key)
+                    notes.append(note)
+                    if len(notes) >= request.max_notes:
+                        break
+                if keyword_index == 0 and len(notes) >= request.max_notes:
+                    break
         # 评论比字幕更影响样本质量：先抓评论，再补充字幕，避免本地限流时先把预算耗在字幕上
         comments: list[Comment] = []
         comments_enabled = request.max_comments_per_note > 0
@@ -1960,8 +2009,14 @@ class Orchestrator:
             )
             return "partial_report"
 
-        # 第三方网页补充：仅作为报告补充字段，失败不影响主流程
-        if definition.template_id != "pain_point":
+        # 公司口碑模板：准备工商信息事实/候选搜索；其他模板继续第三方网页补充
+        if definition.template_id == "company_reputation":
+            try:
+                self._emit(task_id, progress, "analyze", "准备公司工商信息核验候选", 90)
+                await self.prepare_company_facts_for_task(task_id, dict(context.params or {}))
+            except Exception:  # noqa: BLE001
+                pass
+        elif definition.template_id != "pain_point":
             try:
                 self._emit(task_id, progress, "analyze", "补充第三方网页参考信息", 90)
                 await self.web_supplement.enrich_outcome(context, outcome)
@@ -2087,6 +2142,98 @@ class Orchestrator:
             return None, True
         finally:
             await client.aclose()
+
+    async def prepare_company_facts_for_task(
+        self, task_id: str, params: dict[str, Any] | None = None
+    ) -> None:
+        """公司口碑模板：确保存在工商事实行；web_search 模式下自动检索公开候选。"""
+        task = self.repo.get_task(task_id)
+        if task is None:
+            return
+        params = dict(params or self._template_params_for_task(task))
+        mode = str(params.get("business_info_mode") or "web_search").strip() or "web_search"
+        company_name = " ".join(
+            str(params.get("company_name") or task.get("keyword") or "").split()
+        )[:120]
+        existing = self.repo.get_company_facts(task_id)
+        if existing is None and company_name:
+            self.repo.upsert_company_facts(
+                task_id,
+                {
+                    "company_name": company_name,
+                    "query_mode": mode,
+                    "verification_status": "unverified",
+                },
+                sources=[],
+            )
+        if mode == "web_search":
+            await self.search_company_facts(task_id)
+
+    async def search_company_facts(self, task_id: str) -> dict[str, Any]:
+        """调用网页搜索补充，获取公司工商信息候选并合并进任务事实行。"""
+        from .pipeline.company_facts import merge_candidates_into_facts
+
+        task = self.repo.get_task(task_id)
+        if task is None:
+            raise ValueError("任务不存在")
+        params = self._template_params_for_task(task)
+        company_name = " ".join(
+            str(params.get("company_name") or task.get("keyword") or "").split()
+        )[:80]
+        if not company_name:
+            return {
+                "ok": False,
+                "status": "invalid_company",
+                "warnings": ["公司名称为空，无法检索工商信息"],
+                "company_facts": self.repo.get_company_facts(task_id),
+            }
+        aliases = params.get("company_aliases")
+        if not isinstance(aliases, list):
+            aliases = [str(aliases)] if aliases else []
+        existing = self.repo.get_company_facts(task_id)
+        result = await self.web_supplement.search_company_facts(
+            task_id=task_id,
+            company_name=company_name,
+            aliases=[str(item) for item in aliases if str(item).strip()],
+        )
+        candidates = result.get("candidates") if isinstance(result.get("candidates"), dict) else {}
+        has_candidates = bool(
+            candidates.get("sources") or candidates.get("facts") or candidates.get("risk_items")
+        )
+        if has_candidates:
+            merged = merge_candidates_into_facts(
+                existing,
+                candidates,
+                query_mode="web_search",
+            )
+            if company_name:
+                merged["company_name"] = existing.get("company_name") if existing else company_name
+            self.repo.upsert_company_facts(
+                task_id,
+                merged,
+                sources=merged.get("sources") or [],
+            )
+        elif existing is None and company_name:
+            self.repo.upsert_company_facts(
+                task_id,
+                {
+                    "company_name": company_name,
+                    "query_mode": "web_search",
+                    "verification_status": "unverified",
+                },
+                sources=[],
+            )
+        current = self.repo.get_company_facts(task_id)
+        from .pipeline.company_facts import build_company_facts_view
+
+        return {
+            "ok": bool(result.get("ok")),
+            "status": str(result.get("status") or "empty"),
+            "warnings": list(result.get("warnings") or []),
+            "summary": result.get("summary") or {},
+            "company_facts": build_company_facts_view(current),
+            "raw_company_facts": current,
+        }
 
     async def report_task(
         self, task_id: str, *, progress: ProgressCallback | None = None

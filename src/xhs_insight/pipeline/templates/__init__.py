@@ -14,6 +14,7 @@ from .base import (
 )
 from .buying_compare import BuyingCompareStrategy
 from .category_landscape import CategoryLandscapeStrategy
+from .company_reputation import CompanyReputationStrategy
 from .content_insight import ContentInsightStrategy
 from .faq import FaqStrategy
 from .monitoring import MonitoringStrategy
@@ -31,6 +32,7 @@ _STRATEGY_FACTORIES: dict[str, StrategyFactory] = {
     PitfallStrategy.template_id: PitfallStrategy,
     BuyingCompareStrategy.template_id: BuyingCompareStrategy,
     ReputationStrategy.template_id: ReputationStrategy,
+    CompanyReputationStrategy.template_id: CompanyReputationStrategy,
     FaqStrategy.template_id: FaqStrategy,
     PersonaJourneyStrategy.template_id: PersonaJourneyStrategy,
     ContentInsightStrategy.template_id: ContentInsightStrategy,
@@ -71,6 +73,7 @@ __all__ = [
     "PitfallStrategy",
     "BuyingCompareStrategy",
     "ReputationStrategy",
+    "CompanyReputationStrategy",
     "FaqStrategy",
     "PersonaJourneyStrategy",
     "ContentInsightStrategy",

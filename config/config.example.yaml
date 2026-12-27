@@ -338,6 +338,7 @@ web_supplement:
     pitfall: { enabled: true, entity_limit: 5, query_limit_per_entity: 2, fetch_limit: 3 }
     buying_compare: { enabled: true, entity_limit: 8, query_limit_per_entity: 2, fetch_limit: 4 }
     reputation: { enabled: true, entity_limit: 5, query_limit_per_entity: 2, fetch_limit: 2 }
+    company_reputation: { enabled: true, entity_limit: 1, query_limit_per_entity: 3, fetch_limit: 1 }
     faq: { enabled: true, entity_limit: 10, query_limit_per_entity: 2, fetch_limit: 3 }
     persona_journey: { enabled: true, entity_limit: 12, query_limit_per_entity: 1, fetch_limit: 1 }
     content_insight: { enabled: true, entity_limit: 10, query_limit_per_entity: 2, fetch_limit: 0 }

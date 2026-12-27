@@ -1,0 +1,185 @@
+{% set metrics = view.metrics or {} %}
+{% set facts = metrics.get('company_facts') if metrics.get('company_facts') is mapping else {} %}
+<div class="notice-banner" style="padding:12px 16px;margin-bottom:14px;border:1px solid var(--line);border-radius:12px;background:var(--paper-2);">
+  <strong>AI 生成声明：</strong>本报告由 AI 辅助生成，仅基于公开笔记/评论样本与已标注来源的公开工商信息，不构成法律评价、质量鉴定、投资建议或录用建议。
+</div>
+
+<section class="report-subsection" id="companyFactsSection">
+  <div class="report-section-head">
+    <span class="section-num">01</span>
+    <h3>公司基本面（工商信息）</h3>
+    <p>客观事实与口碑观点分开呈现；工商信息以国家企业信用信息公示系统等官方公开信息为准</p>
+  </div>
+  {% if not facts.get('available') %}
+  <p class="muted">本次未查询或未填写工商信息；可在任务详情页“工商信息核验”中手动填写，或重新查询公开网页候选后生成报告。</p>
+  {% else %}
+  <div class="report-tags" style="margin-bottom:10px;">
+    <span class="status-pill tone-{% if facts.get('has_verified_business_info') %}ok{% else %}amber{% endif %}">
+      <span class="dot"></span>{{ facts.get('verification_status_label') or '未查询/待核验' }}
+    </span>
+    <span class="tag">查询方式：{{ facts.get('query_mode') or '—' }}</span>
+    {% if facts.get('verified_at') %}<span class="tag">人工核验：{{ facts.get('verified_at') }}</span>{% endif %}
+    <span class="tag">最近更新：{{ facts.get('updated_at') or '—' }}</span>
+  </div>
+  <div class="table-wrap">
+    <table class="data-table compact">
+      <thead><tr><th>字段</th><th>值</th><th>状态</th></tr></thead>
+      <tbody>
+        {% for field in facts.get('fields') or [] %}
+        <tr>
+          <th>{{ field.get('label') }}</th>
+          <td>{{ field.get('value') if not field.get('missing') else '—' }}</td>
+          <td>{% if field.get('missing') %}<span class="tag tag-warn">待核验/未填写</span>{% else %}<span class="tag">{{ field.get('status_label') or facts.get('verification_status_label') or '待核验' }}</span>{% endif %}{% if field.get('source_url') %} <a class="text-link" href="{{ field.get('source_url') }}" target="_blank" rel="noopener noreferrer">来源</a>{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% set shareholders = facts.get('shareholders') or [] %}
+  {% if shareholders %}
+  <h4>股东信息（以官方公示为准）</h4>
+  <div class="table-wrap">
+    <table class="data-table compact">
+      <thead><tr><th>股东</th><th>持股比例</th><th>认缴出资</th><th>实缴出资</th><th>来源</th></tr></thead>
+      <tbody>
+        {% for item in shareholders %}
+        <tr>
+          <td>{{ item.get('name') }}</td>
+          <td>{{ item.get('ratio') or '—' }}</td>
+          <td>{{ item.get('subscribed_capital') or '—' }}</td>
+          <td>{{ item.get('paid_in_capital') or '—' }}</td>
+          <td>{% if item.get('source_url') %}<a class="text-link" href="{{ item.get('source_url') }}" target="_blank" rel="noopener noreferrer">来源</a>{% else %}—{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+  {% set personnel = facts.get('key_personnel') or [] %}
+  {% if personnel %}
+  <h4>主要人员（公开登记信息）</h4>
+  <p>{% for item in personnel %}<span class="tag">{{ item.get('name') or '—' }} · {{ item.get('position') or '—' }}</span>{% endfor %}</p>
+  {% endif %}
+  {% set risks = facts.get('risk_items') or [] %}
+  {% if risks %}
+  <h4>待核实风险线索</h4>
+  <ul class="list-plain">
+    {% for item in risks %}
+    <li>
+      <span class="tag tag-warn">{{ item.get('type') or '待核实信号' }}</span>
+      {{ item.get('title') or '—' }}
+      <span class="muted">（{{ item.get('date') or '日期未知' }}；{{ item.get('status') or '待核验' }}）</span>
+      {% if item.get('source_url') %}<a class="text-link" href="{{ item.get('source_url') }}" target="_blank" rel="noopener noreferrer">来源</a>{% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+  {% set sources = facts.get('sources') or [] %}
+  {% if sources %}
+  <h4>公开信息来源（网页搜索候选需核对官方公示）</h4>
+  <ul class="list-plain">
+    {% for source in sources[:10] %}
+    <li>
+      {% if source.get('url') %}<a class="text-link" href="{{ source.get('url') }}" target="_blank" rel="noopener noreferrer">{{ source.get('title') or source.get('url') }}</a>{% else %}<span class="cell-note">{{ source.get('title') or '来源冲突说明' }}</span>{% endif %}
+      <span class="muted">{% if source.get('publisher') %} · {{ source.get('publisher') }}{% endif %}{% if source.get('published_at') %} · {{ source.get('published_at') }}{% endif %}{% if source.get('accessed_at') %} · 访问 {{ source.get('accessed_at') }}{% endif %}</span>
+      {% if source.get('note') %}<div class="cell-note">{{ source.get('note') }}</div>{% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+  <p class="micro-note">提示：认缴注册资本不等于实缴资本或公司实力；行政处罚/司法信息请结合日期、案件状态与官方公示核对。</p>
+  {% endif %}
+</section>
+
+{% for section in view.sections %}
+{% set skey = section.get('key') %}
+{% set items = section.get('items') or [] %}
+{% if skey == 'dimensions' %}
+<section class="report-subsection" id="companyDimensionsSection">
+  <div class="report-section-head">
+    <span class="section-num">02</span>
+    <h3>职场维度与争议点</h3>
+    <p>仅呈现公开样本中的匿名观点与原文证据，不输出“好公司/坏公司”式结论</p>
+  </div>
+  {% if not items %}
+  <p class="muted">当前样本未形成可展示的职场维度结果；建议补充公司别名/岗位或手动导入公开内容后重新分析。</p>
+  {% endif %}
+  {% for item in items %}
+  {% set p = item.get('payload') if item.get('payload') is mapping else {} %}
+  <article class="report-pain" id="finding-{{ item.get('item_key') }}">
+    <div class="report-pain-head">
+      <h4>{{ item.get('title') }}</h4>
+      {% if item.get('item_key') %}{% include "report_partials/_finding_controls.html" %}{% endif %}
+    </div>
+    {% if item.get('summary') %}<p class="report-pain-desc">{{ item.get('summary') }}</p>{% endif %}
+    <div class="report-tags">
+      {% if p.get('tendency_label') %}<span class="tag{% if p.get('tendency') in ['controversy', 'negative'] %} tag-warn{% elif p.get('tendency') == 'positive' %} tag-ok{% endif %}">{{ p.get('tendency_label') }}</span>{% endif %}
+      <span class="tag">正向 {{ p.get('positive_count', 0) }} 条</span>
+      <span class="tag">负向 {{ p.get('negative_count', 0) }} 条</span>
+      <span class="tag">独立证据 {{ p.get('total_evidence', 0) }} 条</span>
+      {% if p.get('positive_ratio') is not none %}<span class="tag">正向占比 {{ p.get('positive_ratio') }}%</span>{% endif %}
+      {% for plat, count in (p.get('platform_counts') or {}).items() %}<span class="tag">{{ platform_label(plat) }} {{ count }}</span>{% endfor %}
+    </div>
+    {% if p.get('topics') %}
+    <dl class="report-kv">
+      <div>
+        <dt>主要主题</dt>
+        <dd>
+          {% for topic in p.get('topics')[:5] %}
+          <div>· {{ topic.get('topic') }}：{{ topic.get('summary') }}{% if topic.get('department_hint') %} <span class="tag">{{ topic.get('department_hint') }}</span>{% endif %}</div>
+          {% endfor %}
+        </dd>
+      </div>
+      {% if p.get('department_counts') %}
+      <div><dt>涉及部门/岗位</dt><dd>{% for key, value in p.get('department_counts').items() %}<span class="tag">{{ key }} {{ value }} 条</span>{% endfor %}</dd></div>
+      {% endif %}
+    </dl>
+    {% endif %}
+    {% if p.get('positive_evidence') %}
+    <div class="evidence-group"><strong>正向原文（示例）</strong>
+      {% for ev in p.get('positive_evidence')[:3] %}
+      <blockquote>{{ ev.get('quote') }}<cite>{{ platform_label(ev.get('platform') or 'xiaohongshu') }} · {{ '评论' if ev.get('type') == 'comment' else '笔记' }} · {{ ev.get('id') }}</cite></blockquote>
+      {% endfor %}
+    </div>
+    {% endif %}
+    {% if p.get('negative_evidence') %}
+    <div class="evidence-group"><strong>负向原文（示例）</strong>
+      {% for ev in p.get('negative_evidence')[:3] %}
+      <blockquote>{{ ev.get('quote') }}<cite>{{ platform_label(ev.get('platform') or 'xiaohongshu') }} · {{ '评论' if ev.get('type') == 'comment' else '笔记' }} · {{ ev.get('id') }}</cite></blockquote>
+      {% endfor %}
+    </div>
+    {% endif %}
+    {% if p.get('neutral_evidence') %}
+    <div class="evidence-group"><strong>中性/混合原文（示例）</strong>
+      {% for ev in p.get('neutral_evidence')[:2] %}
+      <blockquote>{{ ev.get('quote') }}<cite>{{ platform_label(ev.get('platform') or 'xiaohongshu') }} · {{ '评论' if ev.get('type') == 'comment' else '笔记' }} · {{ ev.get('id') }}</cite></blockquote>
+      {% endfor %}
+    </div>
+    {% endif %}
+  </article>
+  {% endfor %}
+</section>
+{% elif skey == 'interview_questions' %}
+<section class="report-subsection" id="companyQuestionsSection">
+  <div class="report-section-head">
+    <span class="section-num">03</span>
+    <h3>面试前问题清单</h3>
+    <p>把公开样本中的争议与待核实信号，转成可向 HR/面试官中立核实的问题</p>
+  </div>
+  {% if not items %}
+  <p class="muted">当前样本未生成面试问题清单；可结合报告中的争议维度自行准备核实问题。</p>
+  {% else %}
+  <ol class="list-plain">
+    {% for item in items %}
+    {% set p = item.get('payload') if item.get('payload') is mapping else {} %}
+    <li>
+      <strong>{{ item.get('title') }}</strong>
+      {% if item.get('summary') %}<div class="cell-note">依据：{{ item.get('summary') }}</div>{% endif %}
+      {% if p.get('follow_up') %}<div class="cell-note">可追问：{{ p.get('follow_up') }}</div>{% endif %}
+    </li>
+    {% endfor %}
+  </ol>
+  {% endif %}
+</section>
+{% endif %}
+{% endfor %}

@@ -190,6 +190,10 @@
   </section>
   {% endif %}
 
+  {% if template_id == 'company_reputation' %}
+  {% include "_company_facts_panel.html" %}
+  {% endif %}
+
   <section class="metric-strip" aria-label="任务指标">
     <div><span>有效笔记</span><strong>{{ task.notes_count }}</strong></div>
     <div><span>评论总数</span><strong>{{ task.comments_count }}</strong></div>

@@ -106,10 +106,16 @@ def evidence_to_dicts(evidence: Iterable[Any]) -> list[dict[str, Any]]:
     return result
 
 
-def sample_metrics(ctx: Any) -> dict[str, Any]:
+def sample_metrics(
+    ctx: Any,
+    *,
+    notes: Sequence[Any] | None = None,
+    comments: Sequence[Any] | None = None,
+) -> dict[str, Any]:
     """统计本次语料的有效样本与平台覆盖（不依赖任务表里的历史统计）。"""
-    notes = list(ctx.notes or [])
-    comments = [c for c in (ctx.comments or []) if not c.is_noise]
+    notes = list(ctx.notes if notes is None else notes)
+    comment_source = ctx.comments if comments is None else comments
+    comments = [c for c in (comment_source or []) if not c.is_noise]
     platforms: list[str] = []
     for note in notes:
         platform = (note.platform or "xiaohongshu").strip().lower() or "xiaohongshu"

@@ -50,6 +50,10 @@ from ..pipeline.compare import (
 from ..pipeline.evaluation import evaluate_report_against_golden, summarize_evaluations
 from ..pipeline.importer import ImportValidationError, ImportResult
 from ..pipeline.planner import finalize_plan, get_plan_option
+from ..pipeline.company_facts import (
+    VERIFICATION_STATUSES,
+    build_company_facts_view,
+)
 from ..pipeline.relevance import filter_relevant_corpus
 from ..pipeline.report import (
     FALLBACK_LABELS,
@@ -216,6 +220,39 @@ class GoldenItemPayload(BaseModel):
     aliases: list[str] = Field(default_factory=list)
 
 
+class CompanyFactSourcePayload(BaseModel):
+    field_name: str = Field(default="company_facts", max_length=60)
+    url: str = Field(min_length=1, max_length=2000)
+    title: str = Field(default="", max_length=200)
+    publisher: str = Field(default="", max_length=120)
+    published_at: str = Field(default="", max_length=60)
+    accessed_at: str = Field(default="", max_length=60)
+    verification_status: str = Field(default="candidate", max_length=20)
+    note: str = Field(default="", max_length=300)
+
+
+class CompanyFactsPayload(BaseModel):
+    company_name: str = Field(default="", max_length=120)
+    unified_social_credit_code: str = Field(default="", max_length=40)
+    company_type: str = Field(default="", max_length=60)
+    legal_representative: str = Field(default="", max_length=60)
+    registered_capital: str = Field(default="", max_length=120)
+    paid_in_capital: str = Field(default="", max_length=120)
+    establishment_date: str = Field(default="", max_length=40)
+    business_status: str = Field(default="", max_length=40)
+    registration_authority: str = Field(default="", max_length=80)
+    registered_address: str = Field(default="", max_length=200)
+    business_scope: str = Field(default="", max_length=400)
+    social_insurance_count: str = Field(default="", max_length=60)
+    shareholders: list[dict[str, Any]] = Field(default_factory=list)
+    key_personnel: list[dict[str, Any]] = Field(default_factory=list)
+    risk_items: list[dict[str, Any]] = Field(default_factory=list)
+    verification_status: str = Field(default="user_verified", max_length=30)
+    query_mode: str = Field(default="manual", max_length=20)
+    verified_at: str | None = Field(default=None, max_length=60)
+    sources: list[CompanyFactSourcePayload] = Field(default_factory=list)
+
+
 class LLMKeysPayload(BaseModel):
     primary_key: str | None = Field(default=None, max_length=500)
     fallback_key: str | None = Field(default=None, max_length=500)
@@ -366,6 +403,36 @@ def _format_duration_ms(ms: Any) -> str:
     return f"{minutes} 分 {rem} 秒"
 
 
+def _ai_statement_text(doc: dict[str, Any]) -> str:
+    ai_info = doc.get("ai_generation")
+    if not isinstance(ai_info, dict) or not ai_info:
+        ai_info = ((doc.get("template_payload") or {}).get("metrics") or {}).get("ai_generation")
+    if not isinstance(ai_info, dict):
+        ai_info = {}
+    lines = [
+        "AI 生成内容声明",
+        "",
+        f"报告标题：{doc.get('keyword') or ''} {doc.get('template_name') or ''}",
+        f"报告编号：{doc.get('report_id') or ''}",
+        f"任务编号：{doc.get('task_id') or ''}",
+        f"模板：{doc.get('template_name') or ''} v{doc.get('template_version') or ''}",
+        f"生成时间：{doc.get('generated_at') or ''}",
+        f"生成工具：{ai_info.get('generator') or '洞察台 InsightDeck'}",
+        f"AI 生成标识：{'是' if ai_info.get('ai_generated', True) else '否'}",
+        "",
+        "本报告由 AI 辅助生成，仅基于公开样本与已填写/已标注来源的公开工商信息，不构成法律评价、质量鉴定、投资建议或录用建议。",
+        "报告中涉及的个人观点均为公开样本中的匿名化表达；工商信息请以国家企业信用信息公示系统等官方公开信息为准。",
+    ]
+    sources = (doc.get("template_payload") or {}).get("metrics", {}).get("company_facts", {}).get("sources")
+    if isinstance(sources, list) and sources:
+        lines.append("")
+        lines.append("公开信息来源：")
+        for item in sources:
+            if isinstance(item, dict) and item.get("url"):
+                lines.append(f"- {item.get('title') or item.get('url')} {item.get('url')}")
+    return "\n".join(lines) + "\n"
+
+
 def _add_report_files(archive: zipfile.ZipFile, prefix: str, report: dict[str, Any]) -> None:
     """把单份报告的 Markdown / JSON / CSV / HTML 写入 ZIP 归档（CSV 按模板平铺）。"""
     doc = normalize_report_doc(loads_json(report.get("json"), {}) or {})
@@ -374,11 +441,16 @@ def _add_report_files(archive: zipfile.ZipFile, prefix: str, report: dict[str, A
     archive.writestr(f"{base}report.json", report.get("json") or "{}")
     archive.writestr(f"{base}{csv_export_filename(doc)}", render_csv(doc))
     archive.writestr(f"{base}report.html", render_html(doc))
+    if str(doc.get("template_id") or "") == "company_reputation":
+        archive.writestr(f"{base}AI_STATEMENT.txt", _ai_statement_text(doc))
 
 
 def _report_file_names(report: dict[str, Any]) -> list[str]:
     doc = normalize_report_doc(loads_json(report.get("json"), {}) or {})
-    return ["report.md", "report.json", csv_export_filename(doc), "report.html"]
+    names = ["report.md", "report.json", csv_export_filename(doc), "report.html"]
+    if str(doc.get("template_id") or "") == "company_reputation":
+        names.append("AI_STATEMENT.txt")
+    return names
 
 
 def _llm_key_statuses(settings: Settings) -> list[dict[str, Any]]:
@@ -1709,6 +1781,11 @@ def create_app(
             if not settings.enabled_auto_sources(platform_id)
         ]
         template_info = _template_fields_for_task(raw)
+        company_facts_view = (
+            build_company_facts_view(repo.get_company_facts(task_id))
+            if template_info["template_id"] == "company_reputation"
+            else None
+        )
         linked_reports = _linked_reports_for(task_id)
         corpus_source_task = (
             repo.get_task(raw["corpus_task_id"]) if raw.get("corpus_task_id") else None
@@ -1749,6 +1826,7 @@ def create_app(
             template_name=template_info["template_name"],
             template_version=template_info["template_version"],
             template_params=template_info["template_params"],
+            company_facts_view=company_facts_view,
             result_label=template_info["result_label"],
             corpus_task_id=raw.get("corpus_task_id"),
             corpus_source_task=corpus_source_task,
@@ -1877,6 +1955,7 @@ def create_app(
             "category_landscape": "report_partials/generic.html",
             "monitoring": "report_partials/generic.html",
             "recommendation": "report_partials/generic.html",
+            "company_reputation": "report_partials/company_reputation.html",
         }.get(template_id, "report_partials/generic.html")
         template_warnings = view["warnings"] if template_id != "pain_point" else []
         finding_feedback_rows = repo.list_finding_feedback(task_id, template_id=template_id)
@@ -2724,6 +2803,12 @@ def create_app(
                 return error
             return JSONResponse(body, status_code=202)
         keyword = " ".join(payload.keyword.split())
+        if (
+            not keyword
+            and template_id == "company_reputation"
+            and isinstance(payload.template_params, dict)
+        ):
+            keyword = " ".join(str(payload.template_params.get("company_name") or "").split())
         if not keyword:
             return JSONResponse(
                 _api_error_payload("INVALID_REQUEST", "关键词不能为空"), status_code=422
@@ -3718,5 +3803,115 @@ def create_app(
                 os.environ[env_name] = value
         orchestrator.logger.log("llm_keys_updated", actions=actions)
         return JSONResponse({"keys": _llm_key_statuses(settings)})
+
+    # ---------------- company reputation facts ----------------
+
+    def _require_company_task(task_id: str) -> dict[str, Any]:
+        raw = repo.get_task(task_id)
+        if raw is None:
+            raise HTTPException(status_code=404, detail="任务不存在")
+        template_id = str(raw.get("template_id") or "pain_point")
+        if template_id != "company_reputation":
+            raise HTTPException(status_code=400, detail="该任务不是公司口碑与背调报告任务")
+        return raw
+
+    @app.get("/api/tasks/{task_id}/company-facts")
+    async def get_company_facts(task_id: str) -> JSONResponse:
+        _require_company_task(task_id)
+        raw = repo.get_company_facts(task_id)
+        view = build_company_facts_view(raw)
+        return JSONResponse(
+            {
+                "task_id": task_id,
+                "company_facts": view,
+                "raw": raw,
+            }
+        )
+
+    @app.put("/api/tasks/{task_id}/company-facts")
+    async def put_company_facts(task_id: str, payload: CompanyFactsPayload) -> JSONResponse:
+        raw_task = _require_company_task(task_id)
+        data = payload.model_dump(exclude_unset=True)
+        sources = data.pop("sources", None)
+        status = str(data.get("verification_status") or "").strip()
+        if status and status not in VERIFICATION_STATUSES:
+            return JSONResponse(
+                _api_error_payload(
+                    "INVALID_REQUEST",
+                    f"核验状态只能取：{'、'.join(VERIFICATION_STATUSES)}",
+                ),
+                status_code=422,
+            )
+        if not status:
+            data["verification_status"] = "user_verified"
+        mode = str(data.get("query_mode") or "").strip()
+        if mode and mode not in ("web_search", "manual", "off"):
+            return JSONResponse(
+                _api_error_payload("INVALID_REQUEST", "查询方式只能取 web_search、manual 或 off"),
+                status_code=422,
+            )
+        if "company_name" in data and not str(data.get("company_name") or "").strip():
+            task_params = loads_json(raw_task.get("template_params_json"), {}) or {}
+            data["company_name"] = str(
+                (task_params.get("company_name") if isinstance(task_params, dict) else "")
+                or raw_task.get("keyword")
+                or ""
+            )
+        normalized_sources: list[dict[str, Any]] | None = None
+        if sources is not None:
+            normalized_sources = [dict(item) for item in sources]
+        updated = repo.upsert_company_facts(task_id, data, sources=normalized_sources)
+        view = build_company_facts_view(updated)
+        try:
+            orchestrator.logger.log(
+                "company_facts_updated",
+                task_id=task_id,
+                verification_status=view.get("verification_status"),
+                source_count=len(view.get("sources") or []),
+            )
+        except Exception:  # noqa: BLE001
+            pass
+        return JSONResponse(
+            {
+                "task_id": task_id,
+                "company_facts": view,
+                "report_stale": True,
+                "message": "工商信息已保存，请重新生成报告以更新报告版本",
+            }
+        )
+
+    @app.post("/api/tasks/{task_id}/company-facts/search")
+    async def search_company_facts_api(task_id: str) -> JSONResponse:
+        _require_company_task(task_id)
+        try:
+            result = await orchestrator.search_company_facts(task_id)
+        except Exception as exc:  # noqa: BLE001
+            return JSONResponse(
+                _api_error_payload("COMPANY_FACTS_SEARCH_FAILED", f"工商信息搜索失败：{type(exc).__name__}"),
+                status_code=502,
+            )
+        status = str(result.get("status") or "")
+        warnings = list(result.get("warnings") or [])
+        view = result.get("company_facts") or build_company_facts_view(repo.get_company_facts(task_id))
+        if status in ("disabled", "missing_api_key", "invalid_company") and not result.get("ok"):
+            code = "WEB_SUPPLEMENT_DISABLED" if status == "disabled" else "WEB_SUPPLEMENT_UNAVAILABLE"
+            message = warnings[0] if warnings else "无法通过网页搜索查询工商信息，请手动填写或稍后重试"
+            return JSONResponse(
+                _api_error_payload(code, message, warnings=warnings, company_facts=view),
+                status_code=400,
+            )
+        return JSONResponse(
+            {
+                "task_id": task_id,
+                "ok": bool(result.get("ok")),
+                "status": "ok" if result.get("ok") else "empty",
+                "warnings": warnings,
+                "company_facts": view,
+                "report_stale": bool(result.get("ok")),
+                "message": "已获取公开网页候选，请核对官方公示后保存/重新生成报告"
+                if result.get("ok")
+                else "未检索到公开工商信息候选，请手动填写或稍后重试",
+            }
+        )
 
     return app

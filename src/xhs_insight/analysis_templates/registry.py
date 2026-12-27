@@ -11,6 +11,7 @@ from typing import Any, Sequence
 from ..utils import dumps_json
 from .buying_compare import BUYING_COMPARE_DEFINITION
 from .category_landscape import CATEGORY_LANDSCAPE_DEFINITION
+from .company_reputation import COMPANY_REPUTATION_DEFINITION
 from .content_insight import CONTENT_INSIGHT_DEFINITION
 from .definition import TemplateDefinition, TemplateFieldSpec
 from .errors import TemplateDisabledError, TemplateNotFoundError, TemplateParamsError
@@ -30,6 +31,7 @@ _BUILTIN_DEFINITIONS: tuple[TemplateDefinition, ...] = (
     PITFALL_DEFINITION,
     BUYING_COMPARE_DEFINITION,
     REPUTATION_DEFINITION,
+    COMPANY_REPUTATION_DEFINITION,
     FAQ_DEFINITION,
     PERSONA_JOURNEY_DEFINITION,
     CONTENT_INSIGHT_DEFINITION,
@@ -106,6 +108,15 @@ def _validate_field(field: TemplateFieldSpec, value: Any) -> tuple[Any, list[dic
             if field.max_length is not None and len(item) > field.max_length:
                 errors.append(
                     _error(field.name, "too_long", f"{label}第 {index} 项长度不能超过 {field.max_length} 个字符")
+                )
+                continue
+            if field.enum and item not in field.enum:
+                errors.append(
+                    _error(
+                        field.name,
+                        "invalid_enum",
+                        f"{label}第 {index} 项只能取：{'、'.join(field.enum)}",
+                    )
                 )
                 continue
             cleaned_items.append(item)

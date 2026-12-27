@@ -1,0 +1,114 @@
+{% set facts = company_facts_view or {} %}
+{% set params = template_params or {} %}
+<section class="card" id="companyFactsPanel" data-company-facts data-task-id="{{ task.id }}">
+  <div class="card-head row-head">
+    <div>
+      <span class="eyebrow">COMPANY FACTS</span>
+      <h3>工商信息核验</h3>
+    </div>
+    <div class="report-tags">
+      <span class="status-pill tone-{% if facts.get('has_verified_business_info') %}ok{% else %}amber{% endif %}" data-cf-status-pill>
+        <span class="dot"></span><span data-cf-status-label>{{ facts.get('verification_status_label') or '未查询/待核验' }}</span>
+      </span>
+      <span class="tag">查询方式：{{ facts.get('query_mode') or params.get('business_info_mode') or '—' }}</span>
+    </div>
+  </div>
+  <p class="micro-note">
+    网页搜索得到的工商信息仅作为候选值，需核对国家企业信用信息公示系统等官方公示后再作判断；认缴注册资本不等于实缴资本或公司实力。该面板仅保存公开工商登记与风险线索，请勿填写个人隐私信息。
+  </p>
+  <div class="form-grid company-facts-grid">
+    <label class="field">
+      <span>公司全称</span>
+      <input type="text" name="company_name" value="{{ facts.get('company_name') or params.get('company_name') or task.keyword }}" maxlength="120" />
+    </label>
+    <label class="field">
+      <span>统一社会信用代码</span>
+      <input type="text" name="unified_social_credit_code" value="{% for f in facts.get('fields') or [] %}{% if f.get('key') == 'unified_social_credit_code' %}{{ f.get('value') }}{% endif %}{% endfor %}" maxlength="40" placeholder="18 位代码，用于公司身份消歧" />
+    </label>
+    <label class="field">
+      <span>法定代表人</span>
+      <input type="text" name="legal_representative" value="{% for f in facts.get('fields') or [] %}{% if f.get('key') == 'legal_representative' %}{{ f.get('value') }}{% endif %}{% endfor %}" maxlength="60" />
+    </label>
+    <label class="field">
+      <span>注册资本（认缴）</span>
+      <input type="text" name="registered_capital" value="{% for f in facts.get('fields') or [] %}{% if f.get('key') == 'registered_capital' %}{{ f.get('value') }}{% endif %}{% endfor %}" maxlength="120" placeholder="例如：1000万元人民币" />
+    </label>
+    <label class="field">
+      <span>实缴资本</span>
+      <input type="text" name="paid_in_capital" value="{% for f in facts.get('fields') or [] %}{% if f.get('key') == 'paid_in_capital' %}{{ f.get('value') }}{% endif %}{% endfor %}" maxlength="120" placeholder="未获取可留空，不要用认缴额代替" />
+    </label>
+    <label class="field">
+      <span>成立日期</span>
+      <input type="text" name="establishment_date" value="{% for f in facts.get('fields') or [] %}{% if f.get('key') == 'establishment_date' %}{{ f.get('value') }}{% endif %}{% endfor %}" maxlength="40" placeholder="例如：2018-05-10" />
+    </label>
+    <label class="field">
+      <span>登记状态</span>
+      <input type="text" name="business_status" value="{% for f in facts.get('fields') or [] %}{% if f.get('key') == 'business_status' %}{{ f.get('value') }}{% endif %}{% endfor %}" maxlength="40" placeholder="存续 / 在业 / 注销 等" />
+    </label>
+    <label class="field">
+      <span>企业类型</span>
+      <input type="text" name="company_type" value="{% for f in facts.get('fields') or [] %}{% if f.get('key') == 'company_type' %}{{ f.get('value') }}{% endif %}{% endfor %}" maxlength="60" />
+    </label>
+    <label class="field">
+      <span>登记机关</span>
+      <input type="text" name="registration_authority" value="{% for f in facts.get('fields') or [] %}{% if f.get('key') == 'registration_authority' %}{{ f.get('value') }}{% endif %}{% endfor %}" maxlength="80" />
+    </label>
+    <label class="field">
+      <span>参保人数（公开口径）</span>
+      <input type="text" name="social_insurance_count" value="{% for f in facts.get('fields') or [] %}{% if f.get('key') == 'social_insurance_count' %}{{ f.get('value') }}{% endif %}{% endfor %}" maxlength="60" placeholder="标注年份/来源；缺失不推测" />
+    </label>
+    <label class="field field-wide">
+      <span>注册地址</span>
+      <input type="text" name="registered_address" value="{% for f in facts.get('fields') or [] %}{% if f.get('key') == 'registered_address' %}{{ f.get('value') }}{% endif %}{% endfor %}" maxlength="200" />
+    </label>
+    <label class="field field-wide">
+      <span>经营范围</span>
+      <textarea name="business_scope" rows="2" maxlength="400">{% for f in facts.get('fields') or [] %}{% if f.get('key') == 'business_scope' %}{{ f.get('value') }}{% endif %}{% endfor %}</textarea>
+    </label>
+    <label class="field field-wide">
+      <span>股东信息（每行：股东名称|持股比例|认缴出资|实缴出资|来源URL）</span>
+      <textarea name="shareholders_text" rows="3" placeholder="例如：某某投资有限公司|60%|600万元|300万元|https://www.gsxt.gov.cn/...">{% for item in facts.get('shareholders') or [] %}{{ item.get('name') }}|{{ item.get('ratio') }}|{{ item.get('subscribed_capital') }}|{{ item.get('paid_in_capital') }}|{{ item.get('source_url') }}
+{% endfor %}</textarea>
+    </label>
+    <label class="field field-wide">
+      <span>主要人员（每行：姓名|职务）</span>
+      <textarea name="key_personnel_text" rows="2" placeholder="例如：张三|董事长">{% for item in facts.get('key_personnel') or [] %}{{ item.get('name') }}|{{ item.get('position') }}
+{% endfor %}</textarea>
+    </label>
+    <label class="field field-wide">
+      <span>待核实风险线索（每行：类型|标题|日期|来源URL）</span>
+      <textarea name="risk_items_text" rows="2" placeholder="例如：行政处罚|某某处罚（待核实）|2026-01-01|https://...">{% for item in facts.get('risk_items') or [] %}{{ item.get('type') }}|{{ item.get('title') }}|{{ item.get('date') }}|{{ item.get('source_url') }}
+{% endfor %}</textarea>
+    </label>
+    <label class="field">
+      <span>核验状态</span>
+      <select name="verification_status">
+        <option value="user_verified" {% if not facts.get('has_verified_business_info') %}selected{% endif %}>人工核验（我已核对公开信息）</option>
+        <option value="official_verified" {% if facts.get('verification_status') == 'official_verified' %}selected{% endif %}>官方来源已核验（附官方链接）</option>
+        <option value="candidate" {% if facts.get('verification_status') == 'candidate' %}selected{% endif %}>网页搜索候选（待核验）</option>
+        <option value="unverified" {% if facts.get('verification_status') == 'unverified' %}selected{% endif %}>未核验</option>
+      </select>
+    </label>
+    <input type="hidden" name="query_mode" value="{{ facts.get('query_mode') or params.get('business_info_mode') or 'web_search' }}" />
+  </div>
+  {% if facts.get('sources') %}
+  <details style="margin-top:10px;">
+    <summary class="text-link">查看公开候选来源（{{ facts.get('sources')|length }} 条）</summary>
+    <ul class="list-plain" style="margin-top:8px;">
+      {% for source in facts.get('sources')[:10] %}
+      <li>
+        {% if source.get('url') %}<a class="text-link" href="{{ source.get('url') }}" target="_blank" rel="noopener noreferrer">{{ source.get('title') or source.get('url') }}</a>{% else %}<strong>{{ source.get('title') or '来源冲突说明' }}</strong>{% endif %}
+        <span class="muted">{% if source.get('publisher') %} · {{ source.get('publisher') }}{% endif %}{% if source.get('accessed_at') %} · 访问 {{ source.get('accessed_at') }}{% endif %}</span>
+        {% if source.get('note') %}<div class="cell-note">{{ source.get('note') }}</div>{% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+  </details>
+  {% endif %}
+  <div class="toolbar-actions" style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;">
+    <button class="btn btn-small" type="button" data-company-facts-search>重新搜索公开网页候选</button>
+    <button class="btn btn-small" type="button" data-company-facts-save>保存工商信息</button>
+    <button class="btn btn-small btn-primary" type="button" data-company-facts-regenerate>保存并生成新报告</button>
+    <span class="micro-note" data-company-facts-message role="status" aria-live="polite"></span>
+  </div>
+</section>

@@ -1142,6 +1142,145 @@ class Repository:
             ).fetchone()
         return dict(row) if row is not None else None
 
+    # ---------- company reputation facts ----------
+
+    def get_company_facts(self, task_id: str) -> dict[str, Any] | None:
+        """读取任务级公司工商事实与来源；未创建时返回 None。"""
+        with self.db.connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM task_company_facts WHERE task_id = ?", (task_id,)
+            ).fetchone()
+            if row is None:
+                return None
+            sources = conn.execute(
+                "SELECT field_name, url, title, publisher, published_at, accessed_at, "
+                "verification_status, note, created_at FROM task_company_fact_sources "
+                "WHERE task_id = ? ORDER BY id ASC",
+                (task_id,),
+            ).fetchall()
+        result = dict(row)
+        result["shareholders"] = loads_json(result.pop("shareholders_json", "[]"), []) or []
+        result["key_personnel"] = loads_json(result.pop("key_personnel_json", "[]"), []) or []
+        result["risk_items"] = loads_json(result.pop("risk_items_json", "[]"), []) or []
+        result["sources"] = [dict(item) for item in sources]
+        return result
+
+    def upsert_company_facts(
+        self,
+        task_id: str,
+        payload: dict[str, Any],
+        *,
+        sources: Sequence[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        """保存/更新工商事实与来源；sources 为 None 时保留原有来源。"""
+        from ..pipeline.company_facts import (
+            COMPANY_FACT_FIELDS,
+            normalize_fact_status,
+            normalize_key_personnel,
+            normalize_risk_items,
+            normalize_shareholders,
+            normalize_sources,
+        )
+
+        existing = self.get_company_facts(task_id) or {}
+        timestamp = now_iso()
+        facts: dict[str, str] = {}
+        for key, _label in COMPANY_FACT_FIELDS:
+            raw = payload.get(key, existing.get(key, ""))
+            facts[key] = " ".join(str(raw or "").strip().split())[:300]
+        company_name = " ".join(
+            str(payload.get("company_name") or existing.get("company_name") or "").strip().split()
+        )[:120]
+        status = normalize_fact_status(
+            payload.get("verification_status") or existing.get("verification_status"),
+            "unverified",
+        )
+        query_mode = str(
+            payload.get("query_mode") or existing.get("query_mode") or "off"
+        ).strip()[:20] or "off"
+        verified_at = payload.get("verified_at", existing.get("verified_at"))
+        if status in ("user_verified", "official_verified") and not verified_at:
+            verified_at = timestamp
+        shareholders = normalize_shareholders(
+            payload.get("shareholders", existing.get("shareholders", []))
+        )
+        key_personnel = normalize_key_personnel(
+            payload.get("key_personnel", existing.get("key_personnel", []))
+        )
+        risk_items = normalize_risk_items(payload.get("risk_items", existing.get("risk_items", [])))
+        source_rows = (
+            normalize_sources(list(sources), accessed_at=timestamp)
+            if sources is not None
+            else None
+        )
+        with self.db.transaction() as conn:
+            conn.execute(
+                "INSERT INTO task_company_facts (task_id, company_name, unified_social_credit_code, "
+                "company_type, legal_representative, registered_capital, paid_in_capital, "
+                "establishment_date, business_status, registration_authority, registered_address, "
+                "business_scope, shareholders_json, key_personnel_json, risk_items_json, "
+                "social_insurance_count, verification_status, query_mode, verified_at, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT(task_id) DO UPDATE SET company_name = excluded.company_name, "
+                "unified_social_credit_code = excluded.unified_social_credit_code, "
+                "company_type = excluded.company_type, legal_representative = excluded.legal_representative, "
+                "registered_capital = excluded.registered_capital, paid_in_capital = excluded.paid_in_capital, "
+                "establishment_date = excluded.establishment_date, business_status = excluded.business_status, "
+                "registration_authority = excluded.registration_authority, "
+                "registered_address = excluded.registered_address, business_scope = excluded.business_scope, "
+                "shareholders_json = excluded.shareholders_json, key_personnel_json = excluded.key_personnel_json, "
+                "risk_items_json = excluded.risk_items_json, "
+                "social_insurance_count = excluded.social_insurance_count, "
+                "verification_status = excluded.verification_status, query_mode = excluded.query_mode, "
+                "verified_at = excluded.verified_at, updated_at = excluded.updated_at",
+                (
+                    task_id,
+                    company_name,
+                    facts.get("unified_social_credit_code", ""),
+                    facts.get("company_type", ""),
+                    facts.get("legal_representative", ""),
+                    facts.get("registered_capital", ""),
+                    facts.get("paid_in_capital", ""),
+                    facts.get("establishment_date", ""),
+                    facts.get("business_status", ""),
+                    facts.get("registration_authority", ""),
+                    facts.get("registered_address", ""),
+                    facts.get("business_scope", ""),
+                    dumps_json(shareholders),
+                    dumps_json(key_personnel),
+                    dumps_json(risk_items),
+                    facts.get("social_insurance_count", ""),
+                    status,
+                    query_mode,
+                    verified_at,
+                    existing.get("created_at") or timestamp,
+                    timestamp,
+                ),
+            )
+            if source_rows is not None:
+                conn.execute(
+                    "DELETE FROM task_company_fact_sources WHERE task_id = ?", (task_id,)
+                )
+                for source in source_rows:
+                    conn.execute(
+                        "INSERT INTO task_company_fact_sources (task_id, field_name, url, title, "
+                        "publisher, published_at, accessed_at, verification_status, note, created_at) "
+                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                        (
+                            task_id,
+                            source["field_name"],
+                            source["url"],
+                            source["title"],
+                            source["publisher"],
+                            source["published_at"],
+                            source["accessed_at"] or timestamp,
+                            source["verification_status"],
+                            source["note"],
+                            timestamp,
+                        ),
+                    )
+        return self.get_company_facts(task_id) or {}
+
     def replace_pain_points(self, task_id: str, pain_points: Sequence[PainPoint]) -> None:
         timestamp = now_iso()
         with self.db.transaction() as conn:

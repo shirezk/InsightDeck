@@ -55,7 +55,7 @@ def test_inspect_backup_and_restore_database_with_safety_snapshot(tmp_path: Path
 
     info = inspect_backup(backup_path)
     assert info["size_bytes"] > 0
-    assert info["migration_version"] == latest_supported_migration() == 17
+    assert info["migration_version"] == latest_supported_migration() == 18
     assert info["counts"] == {"tasks": 1, "reports": 0, "notes": 0, "comments": 0}
     assert info["tables"] >= 5
 

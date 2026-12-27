@@ -162,6 +162,180 @@ def filter_relevant_notes(keyword: str, notes: Sequence[Note]) -> tuple[list[Not
     return kept, len(all_notes) - len(kept)
 
 
+_COMPANY_SUFFIXES = (
+    "股份有限公司",
+    "有限责任公司",
+    "有限公司",
+    "集团公司",
+    "集团",
+    "公司",
+)
+_COMPANY_INDUSTRY_SUFFIXES = (
+    "信息技术",
+    "信息科技",
+    "网络科技",
+    "网络技术",
+    "电子商务",
+    "科技",
+    "网络",
+    "技术",
+    "咨询",
+    "文化传媒",
+    "传媒",
+    "信息",
+)
+
+
+def _strip_company_suffix(term: str) -> list[str]:
+    """从公司名中剥离常见法定后缀/行业词，生成用于匹配的简称（仅 ≥2 字）。"""
+    variants: list[str] = []
+    text = term.strip()
+    for suffix in _COMPANY_SUFFIXES:
+        if text.endswith(suffix) and len(text) - len(suffix) >= 2:
+            short = text[: -len(suffix)]
+            if short not in variants:
+                variants.append(short)
+            text = short
+            break
+    changed = True
+    while changed:
+        changed = False
+        for suffix in _COMPANY_INDUSTRY_SUFFIXES:
+            if text.endswith(suffix) and len(text) - len(suffix) >= 2:
+                text = text[: -len(suffix)]
+                changed = True
+                break
+    if text and text not in variants:
+        variants.append(text)
+    return variants
+
+
+def company_terms(company_name: Any, aliases: Sequence[Any] | None = None) -> list[str]:
+    """公司实体匹配词：公司名、别名及其去后缀简称（统一归一化）。"""
+    raw_values = [company_name, *(aliases or [])]
+    terms: list[str] = []
+    for raw in raw_values:
+        normalized = normalize_text(raw)
+        if len(normalized) < 2:
+            continue
+        candidates = [normalized, *_strip_company_suffix(normalized)]
+        for candidate in candidates:
+            if len(candidate) >= 2 and candidate not in terms:
+                terms.append(candidate)
+    return terms
+
+
+def company_search_keywords(
+    company_name: Any,
+    aliases: Sequence[Any] | None = None,
+    *,
+    job_role: Any = "",
+    existing_keyword: Any = "",
+    limit: int = 4,
+) -> list[str]:
+    """确定性生成公司口碑采集/检索关键词，受 limit 限制避免放大请求数。"""
+    base = " ".join(str(company_name or "").split())
+    if not base:
+        base = " ".join(str(existing_keyword or "").split())
+    if not base:
+        return []
+    candidates: list[str] = [base]
+    for raw in aliases or []:
+        alias = " ".join(str(raw or "").split())
+        if alias and alias not in candidates:
+            candidates.append(alias)
+        if len(candidates) >= max(2, int(limit) - 1):
+            break
+    role = " ".join(str(job_role or "").split())
+    if role:
+        role_query = f"{base} {role}"
+        if role_query not in candidates:
+            candidates.append(role_query)
+    existing = " ".join(str(existing_keyword or "").split())
+    if existing and existing not in candidates:
+        candidates.append(existing)
+    max_items = max(1, int(limit))
+    return candidates[:max_items]
+
+
+def filter_company_corpus(
+    notes: Sequence[Note],
+    comments: Sequence[Comment],
+    *,
+    company_name: Any,
+    aliases: Sequence[Any] | None = None,
+) -> tuple[list[Note], list[Comment], dict[str, Any]]:
+    """按公司名/别名过滤公开笔记与评论；无一命中时保留全量并标记待人工核对。
+
+    - 命中公司名/别名的笔记保留其全部评论；
+    - 笔记正文未命中但评论命中时，保留该笔记及评论作为上下文；
+    - 未命中任何公司词的笔记及其评论剔除，避免同名/无关讨论混入报告。
+    """
+    notes_list = list(notes)
+    comments_list = list(comments)
+    terms = company_terms(company_name, aliases)
+    stats: dict[str, Any] = {
+        "terms": terms,
+        "total_notes": len(notes_list),
+        "total_comments": len(comments_list),
+        "matched_notes": 0,
+        "matched_comments": 0,
+        "dropped_notes": 0,
+        "dropped_comments": 0,
+        "applied": False,
+        "no_entity_match": False,
+    }
+    if not notes_list and not comments_list:
+        return notes_list, comments_list, stats
+    if not terms:
+        return notes_list, comments_list, stats
+
+    comments_by_note: dict[tuple[str, str], list[Comment]] = {}
+    for comment in comments_list:
+        platform = (comment.platform or "xiaohongshu").strip().lower()
+        comments_by_note.setdefault((platform, comment.note_id), []).append(comment)
+
+    kept_notes: list[Note] = []
+    for note in notes_list:
+        note_platform = (note.platform or "xiaohongshu").strip().lower()
+        note_text = note_relevance_text(note)
+        note_hit = any(term in note_text for term in terms)
+        note_comments = comments_by_note.get((note_platform, note.note_id), [])
+        comment_hit = any(
+            any(term in normalize_text(comment.content) for term in terms)
+            for comment in note_comments
+        )
+        if note_hit or comment_hit:
+            kept_notes.append(note)
+
+    if not kept_notes and not any(
+        any(term in normalize_text(comment.content) for term in terms)
+        for comment in comments_list
+    ):
+        stats["no_entity_match"] = True
+        return notes_list, comments_list, stats
+
+    kept_comments: list[Comment] = []
+    for note in kept_notes:
+        platform = (note.platform or "xiaohongshu").strip().lower()
+        kept_comments.extend(comments_by_note.get((platform, note.note_id), []))
+    if not kept_notes:
+        kept_comments = [
+            comment
+            for comment in comments_list
+            if any(term in normalize_text(comment.content) for term in terms)
+        ]
+    # 保留输入顺序
+    kept_comment_ids = {id(comment) for comment in kept_comments}
+    kept_comments = [comment for comment in comments_list if id(comment) in kept_comment_ids]
+    stats["matched_notes"] = len(kept_notes)
+    stats["matched_comments"] = len(kept_comments)
+    stats["dropped_notes"] = len(notes_list) - len(kept_notes)
+    stats["dropped_comments"] = len(comments_list) - len(kept_comments)
+    stats["applied"] = bool(stats["dropped_notes"] or stats["dropped_comments"])
+    return kept_notes, kept_comments, stats
+
+
 def filter_relevant_corpus(
     keyword: str,
     notes: Sequence[Note],

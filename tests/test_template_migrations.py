@@ -521,6 +521,7 @@ def test_repository_template_feedback_tags_and_watch_runs(tmp_path: Path) -> Non
         "pitfall",
         "buying_compare",
         "reputation",
+        "company_reputation",
         "faq",
         "persona_journey",
         "content_insight",
@@ -538,6 +539,7 @@ def test_repository_template_feedback_tags_and_watch_runs(tmp_path: Path) -> Non
     assert [row["template_id"] for row in repo.list_report_templates()] == [
         "buying_compare",
         "pain_point",
+        "company_reputation",
         "content_insight",
         "faq",
         "persona_journey",
@@ -547,7 +549,7 @@ def test_repository_template_feedback_tags_and_watch_runs(tmp_path: Path) -> Non
         "monitoring",
         "voc",
     ]
-    assert len(repo.list_report_templates(include_disabled=True)) == 11
+    assert len(repo.list_report_templates(include_disabled=True)) == 12
 
     task = repo.create_task(
         task_id="task-repo",

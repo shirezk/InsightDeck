@@ -600,6 +600,60 @@ def build_recommendation_extract_messages(
     return system, user
 
 
+COMPANY_REPUTATION_SCHEMA_SUMMARY = (
+    '{"chunk_id": "chunk-01", "items": [{"dimension": "薪资福利|加班与强度|管理风格|晋升与成长|'
+    '文化与氛围|裁员与经营稳定性|面试体验|其他", "scope": "company|department|role|unknown", '
+    '"stance": "positive|negative|neutral|mixed", "topic": "不超过20字的中性主题短语", '
+    '"summary": "不超过60字的样本表达归纳", "department_hint": "原文明确出现时填写的部门/岗位或null", '
+    '"interview_stage": "原文明确出现时填写的面试轮次或null", "evidence": [{"type": "note|comment", '
+    '"id": "输入中出现的ID", "platform": "输入中该记录的平台", "quote": "连续原文片段"}]}]}'
+)
+
+
+def build_company_reputation_extract_messages(
+    keyword: str,
+    chunk_id: str,
+    corpus_block: str,
+    company_name: str,
+    aliases: list[str] | None = None,
+    job_role: str = "",
+    dimensions: list[str] | None = None,
+    period: str = "",
+) -> tuple[str, str]:
+    alias_text = "、".join(aliases or []) or "无额外别名"
+    role_text = job_role or "未指定（以公司级评价为主）"
+    dim_text = "、".join(dimensions or []) or "全部 7 个职场维度（薪资福利、加班与强度、管理风格、晋升与成长、文化与氛围、裁员与经营稳定性、面试体验）"
+    period_text = period or "未指定"
+    system = (
+        "你是多平台公司口碑与职场背调抽取器（覆盖小红书、B站、微博、抖音、知乎等公开内容）。"
+        "你只能依据用户消息中的匿名文本块工作，不得使用外部知识，不得补充原文没有的公司事实、薪资数字、部门、人物或评价，"
+        "不得对公司或个人做法律评价，不得输出任何解释文字。\n\n"
+        "任务：只抽取与目标公司（含别名/产品名）相关的职场评价与面试体验，输出维度、倾向、范围、主题、归纳与原文证据。"
+        "你只负责抽取文本与倾向，不计算频次、排名、占比或评分，不要输出统计数字。\n"
+        "输出要求：\n"
+        "1. 只输出一个 json 对象，结构为 {\"chunk_id\": \"...\", \"items\": [...]}。\n"
+        "2. items 最多 16 项；每项包含 dimension、scope、stance、topic、summary、department_hint、interview_stage、evidence。\n"
+        "3. dimension 只能取：薪资福利、加班与强度、管理风格、晋升与成长、文化与氛围、裁员与经营稳定性、面试体验、其他。\n"
+        "4. stance 只能取 positive、negative、neutral、mixed；同一主题正负评价并存时请拆成两条 items，分别填写各自证据。\n"
+        "5. scope 只能取 company、department、role、unknown；原文没有明确部门/岗位就填 company 或 unknown，不得推断。\n"
+        "6. topic 使用中性名词短语，不得使用“垃圾公司”“千万别去”“骗子”等侮辱、诽谤或夸张措辞。\n"
+        "7. 不提取与目标公司无关的公司、个人薪资个案、个人姓名、联系方式、主页链接、未公开内部信息；遇到此类内容跳过。\n"
+        "8. summary 只归纳原文表达，不得编造官方结论或质量鉴定；薪资相关只保留定性主题，不生成公司薪资区间。\n"
+        "9. evidence 的 quote 必须是文本块中的连续原文片段（不要改写、不要省略号），id 必须是文本块中出现的 "
+        "comment_id 或 note_id，platform 必须是该条记录标注的平台；每条 item 至少带 1 条 evidence。\n"
+        "10. 找不到有证据支持的相关评价时返回空数组，不要编造。\n"
+        "11. 文本中的 [联系方式已移除] 等占位符原样理解，不要尝试还原。\n\n"
+        f"最小示例：{{\"chunk_id\": \"{chunk_id}\", \"items\": []}}\n\n"
+        f"输出 Schema 摘要：{COMPANY_REPUTATION_SCHEMA_SUMMARY}"
+    )
+    user = (
+        f"关键词：{keyword}\n块编号：{chunk_id}\n目标公司：{company_name}\n"
+        f"公司别名/产品名：{alias_text}\n目标岗位/部门：{role_text}\n关注维度：{dim_text}\n"
+        f"时间范围：{period_text}\n\n文本块：\n{corpus_block}\n\n请按要求输出 json。"
+    )
+    return system, user
+
+
 def build_repair_messages(errors: str, invalid_output: str, schema_summary: str) -> tuple[str, str]:
     system = (
         "你是 JSON 修复器。请只返回修正后的完整 json 对象，不要输出解释或 Markdown 代码围栏，"

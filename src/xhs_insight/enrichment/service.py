@@ -547,6 +547,116 @@ class WebSupplementService:
                 if entry.attached:
                     break
 
+    async def search_company_facts(
+        self, *, task_id: str, company_name: str, aliases: list[str] | None = None
+    ) -> dict[str, Any]:
+        """使用公开网页搜索获取公司工商信息候选（只做候选，不替代官方核验）。"""
+        from ..pipeline.company_facts import extract_candidates_from_web_results
+        from ..utils import to_iso
+
+        company = " ".join(str(company_name or "").split())[:80]
+        if not company:
+            return {
+                "ok": False,
+                "status": "invalid_company",
+                "warnings": ["公司名称为空，无法检索工商信息"],
+                "summary": {},
+                "candidates": {"facts": {}, "risk_items": [], "sources": []},
+            }
+        empty_candidates = {"facts": {}, "risk_items": [], "sources": []}
+        if not self.config.enabled:
+            return {
+                "ok": False,
+                "status": "disabled",
+                "warnings": ["未启用网页搜索补充，请在数据页开启后再查询工商信息"],
+                "summary": {},
+                "candidates": empty_candidates,
+            }
+        if self.client_factory is None and not self._api_key():
+            return {
+                "ok": False,
+                "status": "missing_api_key",
+                "warnings": ["未配置 DeepSeek API Key，无法通过网页搜索查询工商信息候选"],
+                "summary": {},
+                "candidates": empty_candidates,
+            }
+        template_id = "company_reputation"
+        template_cfg = self.config.template_config(template_id)
+        client = self._make_client()
+        session = WebSupplementSession(
+            task_id=str(task_id or ""),
+            template_id=template_id,
+            ori_question=f"了解「{company}」的公开工商登记信息（注册资本、股东、成立日期、经营风险等）",
+            config=self.config,
+            template_cfg=template_cfg,
+            cache=self.cache,
+            client=client,
+            clock=self.clock,
+            logger=self.logger,
+        )
+        alias_part = " ".join(str(item) for item in (aliases or []) if str(item).strip())[:80]
+        queries = [
+            f"{company} 国家企业信用信息公示系统 注册资本 统一社会信用代码 法定代表人",
+            f"{company} 股东 主要人员 实缴资本 成立日期",
+            f"{company} 行政处罚 经营异常 被执行人 劳动争议 {alias_part}".strip(),
+        ]
+        collected: list[dict[str, Any]] = []
+        try:
+            for query_text in queries:
+                results = await session.search(
+                    WebSearchQuery(
+                        kind="context",
+                        query=query_text,
+                        count=max(3, min(5, int(self.config.default_count or 5))),
+                        need_content=False,
+                        min_rerank_score=0.0,
+                        min_authority=0,
+                        max_per_domain=2,
+                        require_entity=None,
+                    )
+                )
+                collected.extend(item.model_dump(mode="json") for item in results)
+        except Exception as exc:  # noqa: BLE001
+            session.warnings.append(f"公司工商信息网页搜索异常：{type(exc).__name__}")
+        finally:
+            close = getattr(client, "aclose", None)
+            if close is not None:
+                try:
+                    await close()
+                except Exception:  # noqa: BLE001
+                    pass
+        accessed_at = to_iso(self.clock.now())
+        # 保留每个 URL 首次出现顺序，避免同一来源重复占位
+        deduped: list[dict[str, Any]] = []
+        seen_urls: set[str] = set()
+        for item in collected:
+            url = str(item.get("url") or "")
+            if not url or url in seen_urls:
+                continue
+            seen_urls.add(url)
+            deduped.append(item)
+        candidates = extract_candidates_from_web_results(deduped[:12], accessed_at=accessed_at)
+        summary = session.summary()
+        warnings = list(dict.fromkeys(list(session.warnings or [])))
+        if not deduped and not warnings:
+            warnings.append("未检索到相关公开工商信息候选，请手动核验或填写")
+        self._log(
+            "company_facts_search",
+            task_id=task_id,
+            status=summary.get("status") or ("ok" if deduped else "empty"),
+            query_count=summary.get("query_count"),
+            result_count=len(deduped),
+            candidate_fields=sorted(candidates.get("facts", {}).keys()),
+            error_count=summary.get("error_count"),
+        )
+        return {
+            "ok": bool(deduped),
+            "status": summary.get("status") or ("ok" if deduped else "empty"),
+            "warnings": warnings,
+            "summary": summary,
+            "candidates": candidates,
+        }
+
     async def enrich_outcome(self, ctx: Any, outcome: Any) -> None:
         template_id = str(getattr(getattr(ctx, "definition", None), "template_id", "") or "")
         if not template_id or template_id == "pain_point" or outcome is None:

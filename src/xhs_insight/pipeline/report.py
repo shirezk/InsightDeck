@@ -644,7 +644,7 @@ def build_document(
     if schema_version is None:
         # 旧痛点报告保持 1.1 结构；其他模板使用通用 1.2 结构
         schema_version = "1.1" if resolved_template_id == "pain_point" else "1.2"
-    return ReportDocument(
+    document = ReportDocument(
         schema_version=schema_version,
         report_id=str(uuid.uuid4()),
         task_id=task["id"],
@@ -675,6 +675,11 @@ def build_document(
         llm=llm,
         prompt_version=prompt_version,
     )
+    if isinstance(template_payload, TemplatePayload):
+        ai_info = (template_payload.metrics or {}).get("ai_generation")
+        if isinstance(ai_info, dict):
+            document.ai_generation = dict(ai_info)
+    return document
 
 
 def _cell(value: Any) -> str:
@@ -776,6 +781,13 @@ def normalize_report_doc(
     payload["sections"] = sections if isinstance(sections, list) else []
     metrics = payload.get("metrics")
     payload["metrics"] = metrics if isinstance(metrics, dict) else {}
+    if template_id == "company_reputation":
+        if not isinstance(data.get("ai_generation"), dict):
+            data["ai_generation"] = {}
+        if not data.get("ai_generation"):
+            metric_ai = payload["metrics"].get("ai_generation")
+            if isinstance(metric_ai, dict):
+                data["ai_generation"] = dict(metric_ai)
     limits = payload.get("limitations")
     payload["limitations"] = limits if isinstance(limits, list) else []
     data["template_payload"] = payload
@@ -932,6 +944,22 @@ def collect_report_warnings(doc: Any) -> list[str]:
         warnings.append(
             "推荐结果仅基于本次样本与公开讨论，不代表所有产品或平台评价；价格、库存与活动以官方/实际页面为准。"
         )
+    if template_id == "company_reputation":
+        dimension_stats = metrics.get("dimension_stats") or []
+        if (
+            not any(int(item.get("total_evidence") or 0) for item in dimension_stats if isinstance(item, dict))
+            and not metrics.get("evidence_all_invalid")
+        ):
+            warnings.append("当前公开样本未发现足够的公司相关职场讨论，报告仅呈现样本与工商信息状态。")
+        facts_view = metrics.get("company_facts") if isinstance(metrics.get("company_facts"), dict) else {}
+        if facts_view.get("available") and not facts_view.get("has_verified_business_info"):
+            warnings.append(
+                f"工商信息尚未人工核验（状态：{facts_view.get('verification_status_label') or '待核验'}），请核对官方公示后再参考。"
+            )
+        if not facts_view.get("available") and metrics.get("business_info_mode") != "off":
+            warnings.append("尚未填写或查询工商信息，报告仅包含公开口碑样本。")
+        if not metrics.get("job_role"):
+            warnings.append("未填写目标岗位/部门，无法区分部门差异；大型公司建议补充后重新分析。")
     if template_id == "buying_compare":
         for target in metrics.get("insufficient_targets") or []:
             warnings.append(f"对比对象「{target}」样本不足，未进入对比表。")
@@ -1071,6 +1099,8 @@ def csv_export_filename(doc: Any) -> str:
         return "comparison.csv"
     if template_id == "reputation":
         return "reputation.csv"
+    if template_id == "company_reputation":
+        return "company_reputation.csv"
     if template_id == "faq":
         return "faq.csv"
     if template_id == "persona_journey":
@@ -1596,9 +1626,80 @@ def render_markdown(doc: ReportDocument) -> str:
     return "\n".join(lines)
 
 
+def _render_company_reputation_csv(doc: dict[str, Any]) -> str:
+    data = normalize_report_doc(doc)
+    view = template_report_view(data)
+    metrics = view.get("metrics") or {}
+    facts = metrics.get("company_facts") if isinstance(metrics.get("company_facts"), dict) else {}
+    buffer = io.StringIO()
+    writer = csv.writer(buffer)
+    writer.writerow(
+        [
+            "section",
+            "item_type",
+            "title",
+            "summary",
+            "dimension",
+            "tendency",
+            "positive_count",
+            "negative_count",
+            "positive_ratio",
+            "total_evidence",
+            "evidence_count",
+            "ai_generated",
+        ]
+    )
+    if facts.get("available"):
+        for field in facts.get("fields") or []:
+            if not isinstance(field, dict):
+                continue
+            writer.writerow(
+                [
+                    "company_facts",
+                    "business_fact",
+                    field.get("label") or "",
+                    field.get("value") or "待核验/未填写",
+                    field.get("key") or "",
+                    facts.get("verification_status") or "",
+                    "",
+                    "",
+                    "",
+                    "",
+                    "",
+                    "true",
+                ]
+            )
+    for section in view.get("sections") or []:
+        if not isinstance(section, dict):
+            continue
+        for item in section.get("items") or []:
+            if not isinstance(item, dict):
+                continue
+            payload = item.get("payload") if isinstance(item.get("payload"), dict) else {}
+            writer.writerow(
+                [
+                    section.get("key") or "",
+                    item.get("item_type") or "",
+                    item.get("title") or "",
+                    item.get("summary") or "",
+                    payload.get("dimension") or "",
+                    payload.get("tendency") or "",
+                    payload.get("positive_count", ""),
+                    payload.get("negative_count", ""),
+                    payload.get("positive_ratio", ""),
+                    payload.get("total_evidence", item.get("frequency", "")),
+                    len(item.get("evidence") or []),
+                    "true",
+                ]
+            )
+    return "\ufeff" + buffer.getvalue()
+
+
 def render_csv(doc: dict[str, Any]) -> str:
     """按模板输出平铺 CSV（含 UTF-8 BOM，方便 Excel 直接打开）；pain_point 保持原列结构。"""
     template_id = _template_id_of(doc)
+    if template_id == "company_reputation":
+        return _render_company_reputation_csv(doc)
     if template_id == "pitfall":
         return _render_pitfall_csv(doc)
     if template_id == "buying_compare":
@@ -2624,6 +2725,186 @@ def _render_generic_markdown_body(view: dict[str, Any], lines: list[str]) -> Non
             lines.append("")
 
 
+def _md_company_evidence_lines(
+    lines: list[str], label: str, evidence_list: Any, *, limit: int = 3
+) -> None:
+    items = [item for item in (evidence_list or []) if isinstance(item, dict)]
+    if not items:
+        return
+    shown = items[:limit]
+    lines.append(f"- {label}原文（示例 {len(shown)}/{len(items)} 条，完整证据见 JSON/网页）：")
+    for ev in shown:
+        platform = platform_label(str(ev.get("platform") or "xiaohongshu"))
+        kind = "评论" if ev.get("type") == "comment" else "笔记"
+        quote = " ".join(str(ev.get("quote") or "").split())[:160]
+        lines.append(f"  - [{platform} {kind} `{ev.get('id')}`] {quote}")
+
+
+def _render_company_reputation_markdown_body(
+    view: dict[str, Any], lines: list[str]
+) -> None:
+    metrics = view.get("metrics") if isinstance(view.get("metrics"), dict) else {}
+    facts = metrics.get("company_facts") if isinstance(metrics.get("company_facts"), dict) else {}
+
+    lines.append("> 本报告由 AI 辅助生成，仅基于公开样本与已标注来源的公开工商信息，不构成法律评价、质量鉴定或录用建议。")
+    lines.append("")
+    lines.append("## 公司基本面（工商信息）")
+    lines.append("")
+    if not facts.get("available"):
+        lines.append("本次未查询或未填写工商信息；可在任务详情页手动核验后重新生成报告。")
+        lines.append("")
+    else:
+        lines.append(
+            f"- 核验状态：**{facts.get('verification_status_label') or '未查询/待核验'}**"
+            f"（查询方式：{facts.get('query_mode') or '—'}；最近更新：{facts.get('updated_at') or '—'}）"
+        )
+        if facts.get("verified_at"):
+            lines.append(f"- 人工核验时间：{facts.get('verified_at')}")
+        lines.append("")
+        lines.append("| 字段 | 值 | 状态 |")
+        lines.append("|---|---|---|")
+        status_label = str(facts.get("verification_status_label") or "未查询/待核验")
+        for field in facts.get("fields") or []:
+            if not isinstance(field, dict):
+                continue
+            value = field.get("value") or "—"
+            state = "待核验/未填写" if field.get("missing") else str(
+                field.get("status_label") or status_label
+            )
+            if field.get("source_url"):
+                state += f"（[来源]({field.get('source_url')})）"
+            lines.append(f"| {_cell(field.get('label'))} | {_cell(value)} | {_cell(state)} |")
+        lines.append("")
+        shareholders = facts.get("shareholders") or []
+        if shareholders:
+            lines.append("### 股东信息（以官方公示为准）")
+            lines.append("")
+            lines.append("| 股东 | 持股比例 | 认缴出资 | 实缴出资 | 来源 |")
+            lines.append("|---|---|---|---|---|")
+            for item in shareholders:
+                if not isinstance(item, dict):
+                    continue
+                lines.append(
+                    f"| {_cell(item.get('name'))} | {_cell(item.get('ratio') or '—')} "
+                    f"| {_cell(item.get('subscribed_capital') or '—')} | {_cell(item.get('paid_in_capital') or '—')} "
+                    f"| {_cell(item.get('source_url') or '—')} |"
+                )
+            lines.append("")
+        personnel = facts.get("key_personnel") or []
+        if personnel:
+            lines.append("### 主要人员（公开登记信息）")
+            lines.append("")
+            for item in personnel:
+                if isinstance(item, dict):
+                    lines.append(f"- {item.get('name') or '—'}：{item.get('position') or '—'}")
+            lines.append("")
+        risks = facts.get("risk_items") or []
+        if risks:
+            lines.append("### 待核实风险线索")
+            lines.append("")
+            for item in risks:
+                if not isinstance(item, dict):
+                    continue
+                source = item.get("source_url") or ""
+                lines.append(
+                    f"- [{item.get('type') or '待核实信号'}] {item.get('title') or '—'}"
+                    f"（{item.get('date') or '日期未知'}；{item.get('status') or '待核验'}）"
+                    + (f" 来源：{source}" if source else "")
+                )
+            lines.append("")
+        sources = facts.get("sources") or []
+        if sources:
+            lines.append("### 公开信息来源（网页搜索候选需核对官方公示）")
+            lines.append("")
+            for source in sources[:10]:
+                if not isinstance(source, dict):
+                    continue
+                title = source.get("title") or source.get("url") or "来源"
+                meta = " · ".join(
+                    str(value)
+                    for value in (source.get("publisher"), source.get("published_at"), source.get("accessed_at"))
+                    if value
+                )
+                source_url = source.get("url")
+                title_md = f"[{title}]({source_url})" if source_url else title
+                lines.append(
+                    f"- {title_md}"
+                    + (f"（{meta}）" if meta else "")
+                    + (f"：{source.get('note')}" if source.get("note") else "")
+                )
+            lines.append("")
+        lines.append("> 工商信息以国家企业信用信息公示系统等官方公开信息为准；认缴注册资本不等于实缴资本或公司实力。")
+        lines.append("")
+
+    lines.append("## 职场维度与争议点")
+    lines.append("")
+    dimensions_section = next(
+        (section for section in view.get("sections") or [] if section.get("key") == "dimensions"),
+        None,
+    )
+    dimension_items = (dimensions_section or {}).get("items") or []
+    if not dimension_items:
+        lines.append("当前样本未形成可展示的职场维度结果。")
+        lines.append("")
+    for item in dimension_items:
+        if not isinstance(item, dict):
+            continue
+        payload = item.get("payload") if isinstance(item.get("payload"), dict) else {}
+        lines.append(f"### {item.get('title') or payload.get('dimension_label') or '职场维度'}")
+        lines.append("")
+        lines.append(str(item.get("summary") or "—"))
+        lines.append("")
+        if payload:
+            lines.append(
+                f"- 证据统计：正向 {payload.get('positive_count', 0)} 条 / 负向 {payload.get('negative_count', 0)} 条"
+                f" / 中性或混合 {payload.get('neutral_count', 0)} 条；独立证据 {payload.get('total_evidence', 0)} 条"
+                + (
+                    f"；正向占比 {payload.get('positive_ratio')}%"
+                    if payload.get("positive_ratio") is not None
+                    else ""
+                )
+            )
+            topics = payload.get("topics") or []
+            if topics:
+                topic_text = "；".join(
+                    f"{topic.get('topic')}（{ {'positive': '正向', 'negative': '负向', 'neutral': '中性', 'mixed': '混合'}.get(str(topic.get('stance')), '观察') }）"
+                    for topic in topics[:5]
+                    if isinstance(topic, dict) and topic.get("topic")
+                )
+                if topic_text:
+                    lines.append(f"- 主要主题：{topic_text}")
+            if payload.get("department_counts"):
+                dept_text = "、".join(
+                    f"{key} {value} 条" for key, value in payload["department_counts"].items()
+                )
+                lines.append(f"- 涉及部门/岗位：{dept_text}")
+        _md_company_evidence_lines(lines, "正向", payload.get("positive_evidence"))
+        _md_company_evidence_lines(lines, "负向", payload.get("negative_evidence"))
+        _md_company_evidence_lines(lines, "中性", payload.get("neutral_evidence"))
+        lines.append("")
+
+    lines.append("## 面试前问题清单")
+    lines.append("")
+    questions_section = next(
+        (section for section in view.get("sections") or [] if section.get("key") == "interview_questions"),
+        None,
+    )
+    question_items = (questions_section or {}).get("items") or []
+    if not question_items:
+        lines.append("当前样本未生成面试问题清单；可结合报告中的争议维度自行准备核实问题。")
+        lines.append("")
+    for index, item in enumerate(question_items, start=1):
+        if not isinstance(item, dict):
+            continue
+        payload = item.get("payload") if isinstance(item.get("payload"), dict) else {}
+        lines.append(f"{index}. **{item.get('title') or ''}**")
+        if item.get("summary"):
+            lines.append(f"   - 依据：{item.get('summary')}")
+        if payload.get("follow_up"):
+            lines.append(f"   - 可追问：{payload.get('follow_up')}")
+        lines.append("")
+
+
 def _render_template_markdown(doc: Any) -> str:
     data = normalize_report_doc(doc)
     view = template_report_view(data)
@@ -2639,6 +2920,12 @@ def _render_template_markdown(doc: Any) -> str:
         )
     lines.append(f"- 生成时间：{data.get('generated_at') or ''}")
     lines.append(f"- 报告状态：{status_label}")
+    marker_template_id = str(data.get("template_id") or "")
+    if marker_template_id == "company_reputation":
+        lines.append(
+            f"- AI 生成标识：本报告由 AI 辅助生成（生成时间：{data.get('generated_at') or ''}；"
+            f"报告编号：{data.get('report_id') or ''}；生成工具：洞察台 InsightDeck）"
+        )
     if data.get("prompt_version"):
         lines.append(f"- 提示词版本：{data.get('prompt_version')}")
     lines.append(f"- 数据来源：{data.get('source_used') or '无'}")
@@ -2705,6 +2992,8 @@ def _render_template_markdown(doc: Any) -> str:
         _render_pitfall_markdown_body(data, view, lines)
     elif template_id == "buying_compare":
         _render_compare_markdown_body(data, view, lines)
+    elif template_id == "company_reputation":
+        _render_company_reputation_markdown_body(view, lines)
     else:
         _render_generic_markdown_body(view, lines)
 
@@ -2752,8 +3041,13 @@ def _render_template_markdown(doc: Any) -> str:
         f"| 降级标记 | 采集：{'是' if data.get('degraded') else '否'}；分析：{'是' if llm.get('degraded') else '否'} |"
     )
     lines.append("")
+    footer_ai = (
+        " · 本报告由 AI 辅助生成，不构成法律评价、质量鉴定、录用建议或投资建议"
+        if str(data.get("template_id") or "") == "company_reputation"
+        else ""
+    )
     lines.append(
-        f"> 报告 {data.get('report_id') or ''} · 任务 {data.get('task_id') or ''} · 由 洞察台 InsightDeck 生成"
+        f"> 报告 {data.get('report_id') or ''} · 任务 {data.get('task_id') or ''} · 由 洞察台 InsightDeck 生成{footer_ai}"
     )
     lines.append("")
     return "\n".join(lines)
@@ -3542,6 +3836,183 @@ def _html_generic_item_card(item: dict[str, Any]) -> str:
     return "".join(parts)
 
 
+def _html_company_evidence_block(evidence_list: Any, label: str) -> str:
+    items = [item for item in (evidence_list or []) if isinstance(item, dict)]
+    if not items:
+        return ""
+    blocks: list[str] = [f"<p><strong>{_esc(label)}原文（示例 {min(len(items), 3)}/{len(items)} 条）</strong></p>"]
+    for ev in items[:3]:
+        platform = platform_label(str(ev.get("platform") or "xiaohongshu"))
+        kind = "评论" if ev.get("type") == "comment" else "笔记"
+        quote = " ".join(str(ev.get("quote") or "").split())[:160]
+        blocks.append(
+            f"<blockquote>{_esc(quote)}<cite>{_esc(platform)} · {kind} · {_esc(ev.get('id') or '')}</cite></blockquote>"
+        )
+    return "".join(blocks)
+
+
+def _render_company_reputation_html_body(view: dict[str, Any], parts: list[str]) -> None:
+    metrics = view.get("metrics") if isinstance(view.get("metrics"), dict) else {}
+    facts = metrics.get("company_facts") if isinstance(metrics.get("company_facts"), dict) else {}
+    parts.append(
+        '<div class="report-warning"><span>本报告由 AI 辅助生成，仅基于公开样本与已标注来源的公开工商信息，不构成法律评价、质量鉴定或录用建议。</span></div>'
+    )
+    parts.append("<h2>公司基本面（工商信息）</h2>")
+    if not facts.get("available"):
+        parts.append("<p>本次未查询或未填写工商信息；可在任务详情页手动核验后重新生成报告。</p>")
+    else:
+        status_label = str(facts.get("verification_status_label") or "未查询/待核验")
+        parts.append(
+            f'<p><span class="pill {"amber" if not facts.get("has_verified_business_info") else ""}">{_esc(status_label)}</span>'
+            f" 查询方式：{_esc(facts.get('query_mode') or '—')} · 最近更新：{_esc(facts.get('updated_at') or '—')}</p>"
+        )
+        parts.append("<table><thead><tr><th>字段</th><th>值</th><th>状态</th></tr></thead><tbody>")
+        for field in facts.get("fields") or []:
+            if not isinstance(field, dict):
+                continue
+            state = "待核验/未填写" if field.get("missing") else str(
+                field.get("status_label") or status_label
+            )
+            field_link = ""
+            if field.get("source_url"):
+                field_link = (
+                    f' <a href="{_esc(field.get("source_url"))}" rel="noopener noreferrer">来源</a>'
+                )
+            parts.append(
+                f"<tr><th>{_esc(field.get('label'))}</th>"
+                f"<td>{_esc(field.get('value') or '—')}</td>"
+                f"<td>{_esc(state)}{field_link}</td></tr>"
+            )
+        parts.append("</tbody></table>")
+        shareholders = facts.get("shareholders") or []
+        if shareholders:
+            parts.append("<h3>股东信息（以官方公示为准）</h3><table><thead><tr><th>股东</th><th>持股比例</th><th>认缴出资</th><th>实缴出资</th></tr></thead><tbody>")
+            for item in shareholders:
+                if not isinstance(item, dict):
+                    continue
+                parts.append(
+                    f"<tr><td>{_esc(item.get('name'))}</td><td>{_esc(item.get('ratio') or '—')}</td>"
+                    f"<td>{_esc(item.get('subscribed_capital') or '—')}</td><td>{_esc(item.get('paid_in_capital') or '—')}</td></tr>"
+                )
+            parts.append("</tbody></table>")
+        personnel = facts.get("key_personnel") or []
+        if personnel:
+            parts.append("<h3>主要人员（公开登记信息）</h3><ul>")
+            for item in personnel:
+                if isinstance(item, dict):
+                    parts.append(f"<li>{_esc(item.get('name') or '—')}：{_esc(item.get('position') or '—')}</li>")
+            parts.append("</ul>")
+        risks = facts.get("risk_items") or []
+        if risks:
+            parts.append("<h3>待核实风险线索</h3><ul>")
+            for item in risks:
+                if not isinstance(item, dict):
+                    continue
+                link = ""
+                if item.get("source_url"):
+                    link = f' <a href="{_esc(item.get("source_url"))}" rel="noopener noreferrer">来源</a>'
+                parts.append(
+                    f"<li><strong>{_esc(item.get('type') or '待核实信号')}</strong>：{_esc(item.get('title') or '—')}"
+                    f"（{_esc(item.get('date') or '日期未知')}；{_esc(item.get('status') or '待核验')}）{link}</li>"
+                )
+            parts.append("</ul>")
+        sources = facts.get("sources") or []
+        if sources:
+            parts.append("<h3>公开信息来源（网页搜索候选需核对官方公示）</h3><ul>")
+            for source in sources[:10]:
+                if not isinstance(source, dict):
+                    continue
+                title = _esc(source.get("title") or source.get("url") or "来源")
+                meta = " · ".join(
+                    str(value)
+                    for value in (source.get("publisher"), source.get("published_at"), source.get("accessed_at"))
+                    if value
+                )
+                note = f"：{_esc(source.get('note'))}" if source.get("note") else ""
+                if source.get("url"):
+                    title_html = (
+                        f'<a href="{_esc(source.get("url"))}" rel="noopener noreferrer">{title}</a>'
+                    )
+                else:
+                    title_html = f"<strong>{title}</strong>"
+                parts.append(
+                    f"<li>{title_html}"
+                    + (f"（{_esc(meta)}）" if meta else "")
+                    + note
+                    + "</li>"
+                )
+            parts.append("</ul>")
+        parts.append(
+            '<p class="tag">工商信息以国家企业信用信息公示系统等官方公开信息为准；认缴注册资本不等于实缴资本或公司实力。</p>'
+        )
+
+    parts.append("<h2>职场维度与争议点</h2>")
+    dimensions_section = next(
+        (section for section in view.get("sections") or [] if section.get("key") == "dimensions"),
+        None,
+    )
+    dimension_items = (dimensions_section or {}).get("items") or []
+    if not dimension_items:
+        parts.append("<p>当前样本未形成可展示的职场维度结果。</p>")
+    for item in dimension_items:
+        if not isinstance(item, dict):
+            continue
+        payload = item.get("payload") if isinstance(item.get("payload"), dict) else {}
+        tendency = str(payload.get("tendency") or "")
+        pill_class = "pill amber" if tendency in ("controversy", "negative", "observation") else "pill"
+        parts.append('<div class="pain">')
+        parts.append(f"<h3>{_esc(item.get('title') or payload.get('dimension_label') or '职场维度')}</h3>")
+        parts.append(f'<span class="{pill_class}">{_esc(payload.get("tendency_label") or "观察")}</span>')
+        parts.append(
+            f'<span class="tag">正向 {_esc(payload.get("positive_count", 0))} 条</span>'
+            f'<span class="tag">负向 {_esc(payload.get("negative_count", 0))} 条</span>'
+            f'<span class="tag">独立证据 {_esc(payload.get("total_evidence", 0))} 条</span>'
+            + (
+                f'<span class="tag">正向占比 {_esc(payload.get("positive_ratio"))}%</span>'
+                if payload.get("positive_ratio") is not None
+                else ""
+            )
+        )
+        if item.get("summary"):
+            parts.append(f"<p>{_esc(item.get('summary'))}</p>")
+        topics = payload.get("topics") or []
+        if topics:
+            parts.append("<ul>")
+            for topic in topics[:5]:
+                if not isinstance(topic, dict) or not topic.get("topic"):
+                    continue
+                parts.append(
+                    f"<li>{_esc(topic.get('topic'))}：{_esc(topic.get('summary') or '')}</li>"
+                )
+            parts.append("</ul>")
+        parts.append(_html_company_evidence_block(payload.get("positive_evidence"), "正向"))
+        parts.append(_html_company_evidence_block(payload.get("negative_evidence"), "负向"))
+        parts.append(_html_company_evidence_block(payload.get("neutral_evidence"), "中性"))
+        parts.append("</div>")
+
+    parts.append("<h2>面试前问题清单</h2>")
+    questions_section = next(
+        (section for section in view.get("sections") or [] if section.get("key") == "interview_questions"),
+        None,
+    )
+    question_items = (questions_section or {}).get("items") or []
+    if not question_items:
+        parts.append("<p>当前样本未生成面试问题清单；可结合报告中的争议维度自行准备核实问题。</p>")
+    else:
+        parts.append("<ol>")
+        for item in question_items:
+            if not isinstance(item, dict):
+                continue
+            payload = item.get("payload") if isinstance(item.get("payload"), dict) else {}
+            parts.append(
+                f"<li><strong>{_esc(item.get('title') or '')}</strong>"
+                + (f"<br><small>依据：{_esc(item.get('summary'))}</small>" if item.get("summary") else "")
+                + (f"<br><small>可追问：{_esc(payload.get('follow_up'))}</small>" if payload.get("follow_up") else "")
+                + "</li>"
+            )
+        parts.append("</ol>")
+
+
 def _render_template_html(doc: Any) -> str:
     data = normalize_report_doc(doc)
     view = template_report_view(data)
@@ -3556,6 +4027,14 @@ def _render_template_html(doc: Any) -> str:
     parts: list[str] = [
         '<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">',
         f"<title>{keyword} {template_name}</title>",
+        *(
+            [
+                '<meta name="generator" content="洞察台 InsightDeck">',
+                '<meta name="ai-generated" content="true">',
+            ]
+            if template_id == "company_reputation"
+            else []
+        ),
         "<style>",
         "body{margin:0;background:#f3efe6;color:#1d1a15;font:15px/1.7 'PingFang SC','Microsoft YaHei',system-ui,sans-serif;}",
         ".sheet{max-width:920px;margin:28px auto;padding:44px 52px;background:#fbf8f2;border:1px solid #e0d6c6;border-radius:16px;}",
@@ -3692,6 +4171,8 @@ def _render_template_html(doc: Any) -> str:
                 parts.append(_html_item_card(item))
         else:
             parts.append("<p>本次未生成购前确认项。</p>")
+    elif template_id == "company_reputation":
+        _render_company_reputation_html_body(view, parts)
     elif template_id == "buying_compare":
         parts.append("<h2>总览对比表</h2>")
         rows = view["compare_rows"]
@@ -3843,10 +4324,15 @@ def _render_template_html(doc: Any) -> str:
         parts.append(f"<li>{_esc(item)}</li>")
     parts.append(f"<li>{_esc(data.get('disclaimer'))}</li>")
     parts.append("</ul>")
+    footer_ai = (
+        " · 本报告由 AI 辅助生成，不构成法律评价、质量鉴定、录用建议或投资建议"
+        if template_id == "company_reputation"
+        else ""
+    )
     parts.append(
         f"<footer>报告 {_esc(data.get('report_id') or '')} · 任务 {_esc(data.get('task_id') or '')} · "
         f"{_esc(data.get('template_name') or '')} v{_esc(data.get('template_version') or '')} · "
-        "由 洞察台 InsightDeck 生成</footer>"
+        f"由 洞察台 InsightDeck 生成{footer_ai}</footer>"
     )
     parts.append("</div></body></html>")
     return "\n".join(parts)

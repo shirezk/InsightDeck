@@ -498,6 +498,9 @@ def _default_web_template_configs() -> dict[str, WebSupplementTemplateConfig]:
         "pitfall": WebSupplementTemplateConfig(entity_limit=5, query_limit_per_entity=2, fetch_limit=3),
         "buying_compare": WebSupplementTemplateConfig(entity_limit=8, query_limit_per_entity=2, fetch_limit=4),
         "reputation": WebSupplementTemplateConfig(entity_limit=5, query_limit_per_entity=2, fetch_limit=2),
+        "company_reputation": WebSupplementTemplateConfig(
+            entity_limit=1, query_limit_per_entity=3, fetch_limit=1
+        ),
         "faq": WebSupplementTemplateConfig(entity_limit=10, query_limit_per_entity=2, fetch_limit=3),
         "persona_journey": WebSupplementTemplateConfig(entity_limit=12, query_limit_per_entity=1, fetch_limit=1),
         "content_insight": WebSupplementTemplateConfig(entity_limit=10, query_limit_per_entity=2, fetch_limit=0),

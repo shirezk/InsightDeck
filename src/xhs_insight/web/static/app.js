@@ -829,6 +829,13 @@
       return checked ? checked.value : "pain_point";
     }
 
+    function templateFieldValue(templateId, fieldName) {
+      const group = findTemplateGroup(templateParams, templateId);
+      const wrapper = group ? findTemplateField(group, fieldName) : null;
+      const input = wrapper ? wrapper.querySelector('[data-role="template-input"]') : null;
+      return input ? String(input.value || "").trim() : "";
+    }
+
     function isReuseMode() {
       return Boolean(sourceModeReuse && sourceModeReuse.checked);
     }
@@ -1045,7 +1052,14 @@
       const reuseMode = isReuseMode();
       const templateId = selectedTemplateId();
       const keywordInput = $("#keywordInput");
-      const keyword = (keywordInput && keywordInput.value ? keywordInput.value : "").trim();
+      let keyword = (keywordInput && keywordInput.value ? keywordInput.value : "").trim();
+      if (!reuseMode && !keyword && templateId === "company_reputation") {
+        const companyName = templateFieldValue(templateId, "company_name");
+        if (companyName) {
+          keyword = companyName;
+          if (keywordInput) keywordInput.value = keyword;
+        }
+      }
       if (!reuseMode && !keyword) {
         if (errorBox) {
           errorBox.textContent = "请先输入一个关键词";
@@ -2804,5 +2818,161 @@
     }
     target.classList.add("is-target");
     window.setTimeout(() => target.scrollIntoView({ behavior: "smooth", block: "center" }), 80);
+  })();
+
+  /* ---------- company facts verification panel ---------- */
+
+  (function initCompanyFactsPanel() {
+    const panel = $("[data-company-facts]");
+    if (!panel) return;
+    const taskId = panel.getAttribute("data-task-id") || "";
+    const messageEl = $("[data-company-facts-message]", panel);
+    const statusLabel = $("[data-cf-status-label]", panel);
+    const statusPill = $("[data-cf-status-pill]", panel);
+
+    function setMessage(text, tone) {
+      if (messageEl) {
+        messageEl.textContent = text || "";
+        messageEl.dataset.tone = tone || "";
+      }
+      if (text) toast(text, tone || "ok");
+    }
+
+    function fieldValue(name) {
+      const node = panel.querySelector(`[name="${name}"]`);
+      return node ? String(node.value || "").trim() : "";
+    }
+
+    function splitCells(line, count) {
+      return String(line || "")
+        .split("|")
+        .map((part) => part.trim())
+        .concat(Array(Math.max(0, count)).fill(""))
+        .slice(0, count);
+    }
+
+    function parseLineObjects(name, count, mapper) {
+      const node = panel.querySelector(`[name="${name}"]`);
+      if (!node) return [];
+      return String(node.value || "")
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter(Boolean)
+        .map((line) => mapper(splitCells(line, count)))
+        .filter(Boolean);
+    }
+
+    function collectPayload() {
+      return {
+        company_name: fieldValue("company_name"),
+        unified_social_credit_code: fieldValue("unified_social_credit_code"),
+        legal_representative: fieldValue("legal_representative"),
+        registered_capital: fieldValue("registered_capital"),
+        paid_in_capital: fieldValue("paid_in_capital"),
+        establishment_date: fieldValue("establishment_date"),
+        business_status: fieldValue("business_status"),
+        company_type: fieldValue("company_type"),
+        registration_authority: fieldValue("registration_authority"),
+        registered_address: fieldValue("registered_address"),
+        business_scope: fieldValue("business_scope"),
+        social_insurance_count: fieldValue("social_insurance_count"),
+        shareholders: parseLineObjects("shareholders_text", 5, (cells) => {
+          if (!cells[0]) return null;
+          return {
+            name: cells[0],
+            ratio: cells[1],
+            subscribed_capital: cells[2],
+            paid_in_capital: cells[3],
+            source_url: cells[4],
+          };
+        }),
+        key_personnel: parseLineObjects("key_personnel_text", 2, (cells) => {
+          if (!cells[0]) return null;
+          return { name: cells[0], position: cells[1] };
+        }),
+        risk_items: parseLineObjects("risk_items_text", 4, (cells) => {
+          if (!cells[0] && !cells[1]) return null;
+          return {
+            type: cells[0] || "待核实信号",
+            title: cells[1] || cells[0],
+            date: cells[2],
+            status: "人工填写，待核验",
+            source_url: cells[3],
+          };
+        }),
+        verification_status: fieldValue("verification_status") || "user_verified",
+        query_mode: fieldValue("query_mode") || "manual",
+      };
+    }
+
+    function refreshStatus(companyFacts) {
+      if (!companyFacts || typeof companyFacts !== "object") return;
+      if (statusLabel) statusLabel.textContent = companyFacts.verification_status_label || "待核验";
+      if (statusPill) {
+        statusPill.className = `status-pill tone-${companyFacts.has_verified_business_info ? "ok" : "amber"}`;
+      }
+    }
+
+    async function saveFacts() {
+      const result = await api(`/api/tasks/${encodeURIComponent(taskId)}/company-facts`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(collectPayload()),
+      });
+      refreshStatus(result.company_facts);
+      return result;
+    }
+
+    const saveBtn = $("[data-company-facts-save]", panel);
+    if (saveBtn) {
+      saveBtn.addEventListener("click", async () => {
+        saveBtn.disabled = true;
+        try {
+          const result = await saveFacts();
+          setMessage(result.message || "工商信息已保存", "ok");
+        } catch (error) {
+          setMessage(error.message || "保存工商信息失败", "error");
+        } finally {
+          saveBtn.disabled = false;
+        }
+      });
+    }
+
+    const regenerateBtn = $("[data-company-facts-regenerate]", panel);
+    if (regenerateBtn) {
+      regenerateBtn.addEventListener("click", async () => {
+        regenerateBtn.disabled = true;
+        try {
+          await saveFacts();
+          await api(`/api/tasks/${encodeURIComponent(taskId)}/report`, { method: "POST" });
+          setMessage("已提交保存并生成新报告版本，正在刷新…", "ok");
+          window.setTimeout(() => window.location.reload(), 900);
+        } catch (error) {
+          setMessage(error.message || "生成新报告失败", "error");
+          regenerateBtn.disabled = false;
+        }
+      });
+    }
+
+    const searchBtn = $("[data-company-facts-search]", panel);
+    if (searchBtn) {
+      searchBtn.addEventListener("click", async () => {
+        searchBtn.disabled = true;
+        setMessage("正在通过公开网页搜索工商信息候选…", "ok");
+        try {
+          const result = await api(`/api/tasks/${encodeURIComponent(taskId)}/company-facts/search`, {
+            method: "POST",
+          });
+          refreshStatus(result.company_facts);
+          setMessage(result.message || "已获取公开候选，请核对官方公示", "ok");
+          window.setTimeout(() => window.location.reload(), 900);
+        } catch (error) {
+          const data = error.data || {};
+          refreshStatus(data.company_facts);
+          setMessage(error.message || "搜索工商信息失败", "error");
+          searchBtn.disabled = false;
+        }
+      });
+    }
   })();
 })();
