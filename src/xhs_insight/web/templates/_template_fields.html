@@ -1,0 +1,63 @@
+{% for field in fields %}
+{% set field_name = field['name'] %}
+{% set field_type = field['type'] %}
+{% set field_id = prefix ~ '-' ~ field_name %}
+{% set default_value = field.get('default') %}
+<div class="template-field" data-template-field data-field-name="{{ field_name }}" data-field-type="{{ field_type }}">
+  <label class="template-field-label" for="{{ field_id }}">
+    <span>{{ field.get('label') or field_name }}</span>
+    {% if field.get('required') %}<span class="field-required">必填</span>{% else %}<span class="field-optional">可选</span>{% endif %}
+  </label>
+  {% if field_type == 'string' %}
+  <input id="{{ field_id }}" type="text" data-role="template-input"
+         value="{{ default_value if default_value is not none else '' }}"
+         placeholder="{{ field.get('placeholder') or '' }}"
+         {% if field.get('required') %}aria-required="true"{% endif %} autocomplete="off">
+  {% elif field_type == 'string_list' %}
+  {% set list_default = default_value if default_value is iterable and default_value is not string else [] %}
+  <textarea id="{{ field_id }}" data-role="template-input" rows="2"
+            placeholder="{{ field.get('placeholder') or '每行一个，也可用逗号或顿号分隔' }}"
+            {% if field.get('required') %}aria-required="true"{% endif %}>{{ list_default|join('\n') }}</textarea>
+  {% elif field_type == 'number' or field_type == 'integer' %}
+  <input id="{{ field_id }}" type="number" data-role="template-input"
+         value="{{ default_value if default_value is not none else '' }}"
+         placeholder="{{ field.get('placeholder') or '' }}"
+         step="{{ '1' if field_type == 'integer' else 'any' }}"
+         {% if field.get('required') %}aria-required="true"{% endif %}>
+  {% elif field_type == 'boolean' %}
+  <label class="template-checkbox" for="{{ field_id }}">
+    <input id="{{ field_id }}" type="checkbox" data-role="template-input" {% if default_value %}checked{% endif %}>
+    <span>启用</span>
+  </label>
+  {% elif field_type == 'enum' %}
+  {% set enum_options = field.get('options') or [] %}
+  {% set enum_values = field.get('enum') or [] %}
+  <select id="{{ field_id }}" data-role="template-input"
+          {% if field.get('required') %}aria-required="true"{% endif %}>
+    <option value="" {% if not default_value %}selected{% endif %}>请选择</option>
+    {% if enum_options %}
+      {% for opt in enum_options %}
+      {% set opt_value = opt['value'] if opt is mapping else opt %}
+      {% set opt_label = opt['label'] if opt is mapping and opt.get('label') else opt_value %}
+      <option value="{{ opt_value }}" {% if default_value == opt_value %}selected{% endif %}>{{ opt_label }}</option>
+      {% endfor %}
+    {% else %}
+      {% for opt in enum_values %}
+      <option value="{{ opt }}" {% if default_value == opt %}selected{% endif %}>{{ opt }}</option>
+      {% endfor %}
+    {% endif %}
+  </select>
+  {% else %}
+  <input id="{{ field_id }}" type="text" data-role="template-input"
+         value="{{ default_value if default_value is not none else '' }}"
+         placeholder="{{ field.get('placeholder') or '' }}">
+  {% endif %}
+  {% if field.get('help') %}<p class="field-hint template-field-help">{{ field.get('help') }}</p>{% endif %}
+  {% if field_type == 'string_list' %}
+  <p class="field-hint template-field-format" data-field-format>
+    每行一个，也可用逗号或顿号分隔{% if field.get('min_items') is not none %}；至少 {{ field.get('min_items') }} 个{% endif %}{% if field.get('max_items') is not none %}，最多 {{ field.get('max_items') }} 个{% endif %}{% if field.get('max_length') is not none %}，单个不超过 {{ field.get('max_length') }} 字{% endif %}
+  </p>
+  {% endif %}
+  <p class="field-error" data-field-error role="alert" hidden></p>
+</div>
+{% endfor %}

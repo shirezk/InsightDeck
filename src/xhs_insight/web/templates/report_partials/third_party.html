@@ -1,0 +1,104 @@
+{% set ws = view.web_supplement or {} %}
+{% set entities = ws.get('entities') or [] %}
+{% set list_labels = {
+  'reviews': '第三方评价',
+  'positive_themes': '外部正向主题',
+  'negative_themes': '外部负向主题',
+  'incidents': '外部事件',
+  'official_responses': '官方回应',
+  'context': '外部背景',
+  'checks': '外部核实',
+  'official_checks': '官方条款核对',
+  'external_answers': '外部补充回答',
+  'external_context': '外部研究背景',
+  'references': '外部参考案例',
+  'benchmarks': '外部对标',
+  'external_risk_signals': '外部风险信号',
+  'industry_reports': '行业报告',
+  'brand_profile': '品牌外部资料',
+  'external_signals': '外部公开信号'
+} %}
+{% if entities %}
+<section class="report-section third-party-section">
+  <div class="report-section-head">
+    <span class="section-num">TP</span>
+    <h3>第三方网页补充（外部参考）</h3>
+    <p>以下信息来自公开网页检索，与平台样本证据分开，仅供补充参考</p>
+  </div>
+  {% for entity in entities %}
+  {% set tp = entity.get('third_party') or {} %}
+  <article class="report-pain third-party-card">
+    <div class="report-pain-head">
+      <h4>{% if entity.get('target_rank') %}#{{ entity.get('target_rank') }} {% endif %}{{ entity.get('entity_label') or entity.get('entity_key') }}</h4>
+      <span class="tag">第三方网页参考</span>
+    </div>
+    <dl class="report-kv">
+      {% if tp.get('price') is mapping %}
+      {% set price = tp.get('price') %}
+      <div>
+        <dt>第三方参考价</dt>
+        <dd>
+          {{ price.get('text') }}
+          {% if price.get('site_name') or price.get('published_at') %}（{{ price.get('site_name') or '未知来源' }}{% if price.get('published_at') %} · {{ price.get('published_at') }}{% endif %}）{% endif %}
+          {% if (price.get('url') or '').startswith('http') %}<a class="text-link no-print" href="{{ price.get('url') }}" target="_blank" rel="noopener noreferrer">查看来源</a>{% endif %}
+          {% if price.get('quote') %}<div class="micro-note">原文：{{ price.get('quote') }}</div>{% endif %}
+          <div class="micro-note">外部参考价，实际以购买页面为准</div>
+        </dd>
+      </div>
+      {% endif %}
+      {% if tp.get('reference_budget_match') is mapping and tp.get('reference_budget_match', {}).get('status') not in (None, 'not_specified') %}
+      <div><dt>参考价预算判断</dt><dd>{{ tp.get('reference_budget_match', {}).get('label') }}</dd></div>
+      {% endif %}
+      {% if tp.get('price_band') is mapping and tp.get('price_band', {}).get('label') %}
+      <div><dt>第三方参考价带</dt><dd>{{ tp.get('price_band', {}).get('label') }}（不进入样本价位带计数）</dd></div>
+      {% endif %}
+    </dl>
+    {% for field, label in list_labels.items() %}
+    {% set records = tp.get(field) %}
+    {% if records %}
+    <div class="third-party-block">
+      <h5>{{ label }}（{{ records|length }} 条）</h5>
+      <ul class="breakdown-list">
+        {% for record in records[:4] %}
+        <li>
+          {% if record is mapping %}
+          {% set rec_label = record.get('label') or record.get('kind') or record.get('stance') or record.get('source_type') %}
+          {% if rec_label %}<span class="tag">{{ rec_label }}</span>{% endif %}
+          {% set summary = record.get('summary') or record.get('answer_points') or record.get('quote') or record.get('title') or '' %}
+          {% if summary is not string %}{% set summary = (summary or [])|join('；') %}{% endif %}
+          {{ summary }}
+          {% if record.get('quote') and record.get('quote') != summary %}<span class="muted"> · 原文：{{ record.get('quote') }}</span>{% endif %}
+          {% if record.get('site_name') or record.get('organization') or record.get('published_at') %}
+          <span class="muted"> · {{ record.get('site_name') or record.get('organization') or '' }}{% if record.get('published_at') %} {{ record.get('published_at') }}{% endif %}</span>
+          {% endif %}
+          {% if (record.get('url') or '').startswith('http') %}
+          <a class="text-link no-print" href="{{ record.get('url') }}" target="_blank" rel="noopener noreferrer">查看来源</a>
+          {% endif %}
+          {% else %}
+          {{ record }}
+          {% endif %}
+        </li>
+        {% endfor %}
+      </ul>
+    </div>
+    {% endif %}
+    {% endfor %}
+    {% if tp.get('benchmark_status') or tp.get('external_alert_level') or tp.get('external_heat') or tp.get('external_signal_count') is not none %}
+    <div class="report-tags">
+      {% if tp.get('benchmark_status') %}<span class="tag">外部对标状态：{{ tp.get('benchmark_status') }}</span>{% endif %}
+      {% if tp.get('external_alert_level') %}<span class="tag tag-warn">外部预警等级：{{ tp.get('external_alert_level') }}</span>{% endif %}
+      {% if tp.get('external_heat') %}<span class="tag">外部讨论热度：{{ tp.get('external_heat') }}</span>{% endif %}
+      {% if tp.get('external_signal_count') is not none %}<span class="tag">外部信号 {{ tp.get('external_signal_count') }} 条</span>{% endif %}
+    </div>
+    {% endif %}
+    {% if tp.get('note') %}<p class="muted">{{ tp.get('note') }}</p>{% endif %}
+    {% for warning in tp.get('warnings') or [] %}
+    <p class="micro-note">{{ warning }}</p>
+    {% endfor %}
+  </article>
+  {% endfor %}
+  {% for warning in ws.get('warnings') or [] %}
+  <p class="micro-note">{{ warning }}</p>
+  {% endfor %}
+</section>
+{% endif %}

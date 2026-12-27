@@ -1,0 +1,347 @@
+app:
+  mode: local
+  data_dir: ./data
+  reports_dir: ./reports
+  timezone: Asia/Shanghai
+  log_level: INFO
+  host: 127.0.0.1
+  port: 8000
+
+security:
+  author_hash_salt_env: AUTHOR_HASH_SALT
+  anonymized_retention_days: 7
+  log_retention_days: 7
+  # 可选：在 .env 配置 XHS_ACCESS_TOKEN 后启用页面/API 访问令牌保护（本机使用可留空）
+  access_token_env: XHS_ACCESS_TOKEN
+
+manual_import:
+  max_file_mb: 5
+  max_rows: 5000
+
+notifications:
+  # 任务完成/失败时 POST JSON 到该 Webhook；留空不发送（推荐在 .env 配置 XHS_NOTIFY_WEBHOOK）
+  webhook_url: "${XHS_NOTIFY_WEBHOOK}"
+  timeout_s: 5
+  notify_on_success: true
+  notify_on_failure: true
+
+sources:
+  - id: openany_xhs
+    type: mcp
+    # 付费源（试用余额耗尽）；默认关闭，充值后改为 true 即可启用
+    enabled: false
+    priority: 1
+    platform: xiaohongshu
+    transport: stdio
+    command: ["npx", "-y", "@openanysi/xiaohongshu-research-mcp"]
+    env:
+      OPENANY_API_KEY: "${OPENANY_API_KEY}"
+    tools_allowlist: ["search_notes", "get_note", "get_comments", "get_tool_info"]
+    timeout_s: 20
+    max_total_cost_usd_per_call: 0.50
+    # MCP 搜索结果不含 xsecToken 时，用 OpenAny 网关按 noteId 取评论（$0.012/次，约 10 条/页，可按需调页数）
+    gateway_comments_enabled: true
+    gateway_base_url: https://api.openany.si
+    gateway_comments_path: /v1/agent-apis/anyapi/v1/run/rednote.note_comments
+    gateway_comments_max_pages: 1
+
+  - id: xpzouying_xhs
+    type: mcp
+    # 免费开源方案（本机扫码登录，不产生 API 费用），作为默认自动采集源
+    enabled: true
+    priority: 0
+    platform: xiaohongshu
+    transport: http
+    url: http://127.0.0.1:18060/mcp
+    # v2.8.0 工具：check_login_status / get_login_qrcode / search_feeds / get_feed_detail
+    # 也可改为 stdio：transport: stdio，command: ["xiaohongshu-mcp"]
+    tools_allowlist: ["check_login_status", "get_login_qrcode", "search_feeds", "get_feed_detail"]
+    timeout_s: 90
+    auth:
+      mode: manual_qr_login
+      no_auto_retry_on_login_expired: true
+    # 开箱即用：由应用托管本机 MCP 进程（启动时自动拉起，退出时只停止自己拉起的进程）
+    managed_process:
+      command: ["tools/xiaohongshu-mcp/xiaohongshu-mcp.exe", "-port", ":18060"]
+      auto_start: true
+      startup_timeout_s: 15
+      stop_timeout_s: 5
+
+  - id: bilibili_free
+    type: mcp
+    # 免费开源方案：adoresever/bilibili-mcp（MIT）。需本机准备 tools/bilibili-mcp/mcp_server.py
+    # 及其 Python 依赖（bilibili-api-python、aiohttp 等）；评论/字幕需先扫码登录 B站。
+    enabled: true
+    priority: 2
+    platform: bilibili
+    transport: stdio
+    command: ["python", "tools/bilibili-mcp/mcp_server.py"]
+    tools_allowlist: ["bili_search", "bili_comments", "bili_subtitle", "bili_check_credential", "bili_login", "bili_login_check"]
+    timeout_s: 30
+    # 已登录时尝试读取前 5 条视频的 AI 字幕，写入 notes.transcript 并补充到分析语料
+    fetch_transcripts: true
+    transcript_max_notes: 5
+    auth:
+      mode: bili_qr_login
+
+  - id: weibo_free
+    type: mcp
+    # 免费方案：qinyuanpei/mcp-server-weibo（MIT），由本地只读 MCP 包装器提供工具
+    # 需在项目虚拟环境中安装 mcp-server-weibo 与 qrcode（不依赖 fastmcp）。
+    # 访客 Cookie 调搜索接口只返回首页几条（第二页会 302 到登录页）；在健康页扫码登录后
+    # 包装器会加载本机保存的登录会话（默认 ~/.config/mcp-server-weibo/cookies.json），可尝试翻页。
+    enabled: true
+    priority: 3
+    platform: weibo
+    transport: stdio
+    command: ["python", "-m", "xhs_insight.adapters.weibo_mcp_server"]
+    tools_allowlist: ["search_content", "get_comments", "get_trendings", "search_topics", "session_status"]
+    timeout_s: 30
+    auth:
+      mode: weibo_qr_login
+
+  - id: zhihu_free
+    type: mcp
+    # 本地只读浏览器 worker：使用系统 Edge/Chrome 的持久化 Profile 保存登录态
+    # 需安装 browser 可选依赖（playwright + beautifulsoup4）；未安装或缺少系统浏览器时健康页显示不可用
+    # POC 阶段默认关闭：先在健康页安装依赖/启动浏览器并点“启用”，再扫码登录；不稳定时停用即回退手动导入
+    enabled: false
+    priority: 4
+    platform: zhihu
+    transport: stdio
+    command: ["python", "-m", "xhs_insight.adapters.zhihu_mcp_server"]
+    tools_allowlist: ["search_content", "get_comments", "session_status", "login_start", "login_status"]
+    timeout_s: 90
+    auth:
+      mode: browser_login
+    browser:
+      profile_dir: "data/browser_profiles/zhihu"
+      channel: auto
+      headless: true
+      login_headless: false
+      navigation_timeout_s: 30
+      scroll_delay_ms: 1800
+      max_scrolls: 6
+      max_comment_pages: 3
+      login_ttl_s: 300
+      allowed_hosts: ["www.zhihu.com", "zhihu.com"]
+
+  - id: douyin_free
+    type: mcp
+    # 抖音风控与签名变化较快，保持保守节奏与页数上限；POC 阶段默认关闭，在健康页启用并登录后使用
+    enabled: false
+    priority: 5
+    platform: douyin
+    transport: stdio
+    command: ["python", "-m", "xhs_insight.adapters.douyin_mcp_server"]
+    tools_allowlist: ["search_content", "get_comments", "session_status", "login_start", "login_status"]
+    timeout_s: 90
+    auth:
+      mode: browser_login
+    browser:
+      profile_dir: "data/browser_profiles/douyin"
+      channel: auto
+      headless: true
+      login_headless: false
+      navigation_timeout_s: 30
+      scroll_delay_ms: 2200
+      max_scrolls: 6
+      max_comment_pages: 3
+      login_ttl_s: 300
+      allowed_hosts: ["www.douyin.com", "douyin.com"]
+
+  # 演示数据源：只由 Web/CLI 的“演示模式”按需启用，不参与正常降级链
+  - id: demo_xhs
+    type: fixture
+    enabled: false
+    priority: 8
+    platform: xiaohongshu
+
+  - id: manual_import
+    type: manual
+    enabled: true
+    priority: 9
+    platform: manual
+
+resilience:
+  # xpzouying 本机浏览器自动化较慢（每篇详情约 8-12s）：30 篇约 5 分钟，60 篇约 10 分钟，故放宽截止与单次超时
+  task_deadline_s: 900
+  source_deadline_s: 720
+  call_timeout_s:
+    search: 30
+    comments: 45
+  retry:
+    max_attempts: 3
+    base_delay_ms: 1000
+    factor: 2
+    max_delay_ms: 10000
+    jitter_ms: 500
+  breaker:
+    failure_threshold: 3
+    failure_window: 5
+    failure_window_s: 60
+    open_duration_s: 300
+    open_duration_rate_limit_s: 900
+    open_duration_auth_s: 3600
+    half_open_max_calls: 1
+    success_threshold: 2
+    persist_state: true
+  rate_limit:
+    global_concurrency: 1
+    per_source:
+      max_concurrency: 1
+      # 多平台任务中 B站一次搜索 + 30-40 篇评论 + 5 条字幕约 40+ 次工具调用，12 次/分会在 15 秒内触发本地限流并跳过该源；
+      # 调宽到 60/分、240/时、800/天后，依靠 1s 最小间隔与随机延迟控制实际请求节奏
+      max_requests_per_minute: 60
+      max_requests_per_hour: 240
+      max_requests_per_day: 800
+      min_interval_ms: 1000
+      max_random_delay_ms: 1000
+
+quality_gate:
+  min_notes: 10
+  # 免费浏览器源单篇仅返回前 10 条一级评论，实测 18 篇约 85 条（有效约 66 条）；原 100 会导致每次必判降级，按源能力调到 50
+  min_total_comments: 50
+  min_comments_ratio: 0.3
+  min_quality_score: 60
+  max_duplicate_ratio: 0.5
+  max_noise_ratio: 0.5
+  noise_keywords: ["互粉", "互关", "打卡", "111", "dd", "蹲", "来啦"]
+
+# 平台级质量门槛默认覆盖（低于全局门槛的平台能力补偿）；新建研究/订阅规则里的平台独立配额优先于这里
+platform_quality_gates:
+  weibo:
+    # 微博访客搜索单页通常返回 3-8 条且翻页返回 302，按实际能力放宽最低篇数；评论仍要求至少 30 条
+    min_notes: 3
+    min_total_comments: 30
+  zhihu:
+    # 初始门槛，POC 实测后按平台能力调整；请求级平台配额优先级更高
+    min_notes: 5
+    min_total_comments: 20
+  douyin:
+    # 初始门槛，POC 实测后按平台能力调整；请求级平台配额优先级更高
+    min_notes: 5
+    min_total_comments: 20
+
+storage:
+  sqlite_path: ./data/xhs_insight.db
+  cache_ttl_hours: 24
+
+llm:
+  primary:
+    model: deepseek-flash
+    base_url: https://api.deepseek.com
+    api_key_env: DEEPSEEK_API_KEY
+  fallback:
+    enabled: false
+    model: mimo-v2.6-flash
+    base_url: "${MIMO_BASE_URL}"
+    api_key_env: MIMO_API_KEY
+  timeout_s: 60
+  max_retries: 2
+  input_token_budget: 60000
+  # deepseek-flash 的推理 token 计入输出，抽取/聚类 JSON 较大，需预留足够输出预算与分阶段上限
+  output_token_budget: 60000
+  max_calls: 12
+  max_extract_chunks: 5
+  chunk_token_budget: 4000
+  max_note_chars: 4000
+  # 单篇笔记最多带入语料的评论数；0 表示不限制（所有有效评论都参与分析）
+  corpus_max_comments_per_note: 0
+  max_repairs: 2
+  min_evidence_keep_ratio: 0.5
+  temperature:
+    extract: 0.2
+    cluster: 0.2
+    report: 0.3
+  stage_max_tokens:
+    extract: 12000
+    cluster: 12000
+    report: 4000
+    repair: 8000
+  # 可选：按每百万 token 单价估算 LLM 费用；留 null 时只统计 token，不计算费用
+  # 单价请按自己的模型服务商账单填写，这里不写死价格
+  pricing: null
+  # 方式一：内置 DeepSeek 官方价目（缓存命中/未命中 + 高峰/空闲时段）
+  # pricing:
+  #   source: deepseek_official
+  #   currency: CNY
+  #   timezone: Asia/Shanghai
+  #   peak_weekdays: [0, 1, 2, 3, 4]
+  #   peak_ranges: ["09:00-12:00", "14:00-18:00"]
+  #   holidays: ["2026-10-01", "2026-10-02"]  # 中国法定节假日，按年维护
+  # 方式二：自定义统一单价（兼容旧配置）
+  # pricing:
+  #   source: custom
+  #   currency: CNY
+  #   input_per_million: 2.0
+  #   output_per_million: 8.0
+  #   models:
+  #     deepseek-flash:
+  #       input_per_million: 2.0
+  #       output_per_million: 8.0
+  # 方式三：自定义分模型阶梯价（缓存命中/未命中 + 高峰/空闲）
+  #   models:
+  #     deepseek-flash:
+  #       input_cache_hit: {peak: 0.04, off_peak: 0.02}
+  #       input_cache_miss: {peak: 2.0, off_peak: 1.0}
+  #       output: {peak: 8.0, off_peak: 4.0}
+
+# 自动分块与报告前费用确认：普通用户只需选择快速/均衡/质量，内部 token 与调用预算自动推导
+analysis_plan:
+  default_mode: balanced
+  modes:
+    fast:
+      chunk_token_budget: 40000
+      max_chunks: 200
+    balanced:
+      chunk_token_budget: 20000
+      max_chunks: 200
+    quality:
+      chunk_token_budget: 12000
+      max_chunks: 300
+  safety:
+    max_cost_per_task: 20
+    max_calls_per_task: 500
+    max_input_tokens_per_task: 2000000
+    max_output_tokens_per_task: 1000000
+  # 启用后使用上方 llm.* 的固定分块/预算字段作为手动兜底
+  manual_override_enabled: false
+
+# DeepSeek 网页搜索与抓取补充：作为分析结果后的第三方参考，不写入平台语料与平台统计
+web_supplement:
+  enabled: false
+  provider: deepseek_search
+  base_url: https://api.deepseek.com
+  api_key_env: DEEPSEEK_API_KEY
+  timeout_s: 10
+  task_budget_s: 45
+  max_queries_per_task: 20
+  max_fetch_per_task: 4
+  concurrency: 2
+  default_count: 5
+  default_need_content: false
+  min_rerank_score: 1.5
+  min_authority: 2
+  authoritative_authority: 3
+  # 按成功请求计费（Search/Fetch 每 1000 次 5 元），日预算上限默认 50 元
+  daily_budget_cny: 50
+  price_per_thousand_cny: 5
+  retry_max: 2
+  cache_ttl_price_s: 43200
+  cache_ttl_review_s: 604800
+  cache_ttl_context_s: 259200
+  fetch_cache_ttl_s: 259200
+  max_fetch_chars: 20000
+  templates:
+    pain_point: { enabled: true, entity_limit: 5, query_limit_per_entity: 2, fetch_limit: 2 }
+    pitfall: { enabled: true, entity_limit: 5, query_limit_per_entity: 2, fetch_limit: 3 }
+    buying_compare: { enabled: true, entity_limit: 8, query_limit_per_entity: 2, fetch_limit: 4 }
+    reputation: { enabled: true, entity_limit: 5, query_limit_per_entity: 2, fetch_limit: 2 }
+    faq: { enabled: true, entity_limit: 10, query_limit_per_entity: 2, fetch_limit: 3 }
+    persona_journey: { enabled: true, entity_limit: 12, query_limit_per_entity: 1, fetch_limit: 1 }
+    content_insight: { enabled: true, entity_limit: 10, query_limit_per_entity: 2, fetch_limit: 0 }
+    recommendation: { enabled: true, entity_limit: 8, query_limit_per_entity: 2, fetch_limit: 4 }
+    voc: { enabled: true, entity_limit: 10, query_limit_per_entity: 1, fetch_limit: 2 }
+    category_landscape: { enabled: true, entity_limit: 8, query_limit_per_entity: 2, fetch_limit: 3 }
+    monitoring: { enabled: true, entity_limit: 8, query_limit_per_entity: 1, fetch_limit: 2, cache_ttl_s: 10800 }

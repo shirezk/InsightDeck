@@ -1,0 +1,31 @@
+{% set item_key = item.get('item_key') or item.get('dedupe_key') or '' %}
+{% set item_evidence = item.get('evidence') or [] %}
+{% set fb = finding_feedback_map.get(item_key) if finding_feedback_map else none %}
+<div class="pain-feedback no-print" role="group" aria-label="条目反馈">
+  <button class="btn btn-small btn-ghost" type="button"
+          data-evidence-toggle="{{ item_key }}"
+          aria-expanded="false" aria-controls="evidence-{{ item_key }}">查看证据</button>
+  <button class="feedback-btn{% if fb and fb.verdict == 'useful' %} is-active{% endif %}" type="button"
+          data-feedback-verdict="useful" data-item-key="{{ item_key }}"
+          data-task-id="{{ task.id }}" data-template-id="{{ doc.template_id }}"
+          aria-pressed="{{ 'true' if fb and fb.verdict == 'useful' else 'false' }}">有用</button>
+  <button class="feedback-btn{% if fb and fb.verdict == 'useless' %} is-active{% endif %}" type="button"
+          data-feedback-verdict="useless" data-item-key="{{ item_key }}"
+          data-task-id="{{ task.id }}" data-template-id="{{ doc.template_id }}"
+          aria-pressed="{{ 'true' if fb and fb.verdict == 'useless' else 'false' }}">无用</button>
+</div>
+<div class="report-evidence" id="evidence-{{ item_key }}" data-evidence-panel="{{ item_key }}" hidden>
+  {% for ev in item_evidence %}
+  <blockquote>
+    <p>{{ ev.get('quote') if ev is mapping else ev.quote }}</p>
+    <cite>
+      {{ platform_label(ev.get('platform') if ev is mapping else ev.platform) }} ·
+      {{ '评论' if (ev.get('type') if ev is mapping else ev.type) == 'comment' else '笔记' }} ·
+      {{ ev.get('id') if ev is mapping else ev.id }}
+      <a class="text-link no-print" href="/tasks/{{ task.id }}/data?highlight={{ ev.get('type') if ev is mapping else ev.type }}-{{ ev.get('id') if ev is mapping else ev.id }}#{{ 'note' if (ev.get('type') if ev is mapping else ev.type) == 'note' else 'comment' }}-{{ ev.get('id') if ev is mapping else ev.id }}">查看原文</a>
+    </cite>
+  </blockquote>
+  {% else %}
+  <p class="muted" data-evidence-empty>证据不足</p>
+  {% endfor %}
+</div>

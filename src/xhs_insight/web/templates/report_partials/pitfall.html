@@ -1,0 +1,195 @@
+{% set metrics = view.metrics or {} %}
+{% set pitfalls = view.pitfalls %}
+{% set main_items = pitfalls.main %}
+{% set observation_items = pitfalls.observation %}
+{% set individual_items = pitfalls.individual %}
+{% set reverse_items = pitfalls.reverse %}
+
+<div class="report-section-head">
+  <span class="section-num">01</span>
+  <h3>雷点排行</h3>
+  <p>按频次占比、严重度、平台覆盖与证据质量加权排序，每条结论均可回溯原文</p>
+</div>
+{% if metrics.get('no_negative_samples') and not metrics.get('evidence_all_invalid') %}
+<p class="muted">当前样本未发现集中雷点，保留样本量与平台覆盖说明，仍可能存在样本未覆盖的体验。</p>
+{% endif %}
+{% if main_items %}
+  {% for item in main_items %}
+  {% set p = item.get('payload') or {} %}
+  <article class="report-pain" id="finding-{{ item.get('item_key') }}">
+    <div class="report-pain-head">
+      <span class="report-rank">{{ "%02d"|format(loop.index) }}</span>
+      <h4>{{ item.get('title') }}</h4>
+      {% include "report_partials/_finding_controls.html" %}
+      <span class="score-pill" title="综合分">{{ item.get('score') if item.get('score') is not none else '—' }}</span>
+    </div>
+    {% if item.get('summary') %}<p class="report-pain-desc">{{ item.get('summary') }}</p>{% endif %}
+    <dl class="report-kv">
+      <div><dt>雷点类型</dt><dd>{{ p.get('risk_type') or item.get('category') or '—' }}</dd></div>
+      <div><dt>严重度</dt><dd>{{ p.get('severity_label') or item.get('severity') or '—' }}（均值 {{ p.get('severity_mean', '—') }} / 最高 {{ p.get('severity_max', '—') }}）</dd></div>
+      <div><dt>独立证据</dt><dd>{{ item.get('frequency', 0) }} 条</dd></div>
+      <div><dt>平台分布</dt><dd>
+        {% for plat, count in (p.get('platform_distribution') or {}).items() %}
+        <span class="tag">{{ platform_label(plat) }} {{ count }}</span>
+        {% else %}<span class="muted">—</span>{% endfor %}
+      </dd></div>
+      <div><dt>涉及对象</dt><dd>{{ (p.get('objects') or [])|join('、') or '—' }}</dd></div>
+      <div><dt>触发条件</dt><dd>
+        {% for trig in (p.get('triggers') or []) %}
+        <span class="tag">{{ trig.get('value') if trig is mapping else trig }}{% if trig is mapping and trig.get('count') %} ×{{ trig.get('count') }}{% endif %}</span>
+        {% else %}<span class="muted">—</span>{% endfor %}
+      </dd></div>
+    </dl>
+  </article>
+  {% endfor %}
+{% elif observation_items %}
+  <p class="muted">样本量未达到模板门槛，以下仅作样本观察，不做严重度排序。</p>
+  {% for item in observation_items %}
+  {% set p = item.get('payload') or {} %}
+  <article class="report-pain" id="finding-{{ item.get('item_key') }}">
+    <div class="report-pain-head">
+      <span class="report-rank">{{ "%02d"|format(loop.index) }}</span>
+      <h4>{{ item.get('title') }}</h4>
+      {% include "report_partials/_finding_controls.html" %}
+      <span class="tag">样本观察</span>
+    </div>
+    {% if item.get('summary') %}<p class="report-pain-desc">{{ item.get('summary') }}</p>{% endif %}
+    <dl class="report-kv">
+      <div><dt>雷点类型</dt><dd>{{ p.get('risk_type') or item.get('category') or '—' }}</dd></div>
+      <div><dt>严重度</dt><dd>{{ p.get('severity_label') or item.get('severity') or '—' }}</dd></div>
+      <div><dt>独立证据</dt><dd>{{ item.get('frequency', 0) }} 条</dd></div>
+      <div><dt>平台分布</dt><dd>
+        {% for plat, count in (p.get('platform_distribution') or {}).items() %}
+        <span class="tag">{{ platform_label(plat) }} {{ count }}</span>
+        {% else %}<span class="muted">—</span>{% endfor %}
+      </dd></div>
+    </dl>
+  </article>
+  {% endfor %}
+{% else %}
+  <p class="muted">本次样本未形成达到证据门槛的主排行雷点。</p>
+{% endif %}
+
+{% if individual_items %}
+<div class="report-subsection">
+  <h4>个别提及</h4>
+  <p class="micro-note">仅被单条独立证据支持，不进入主排行。</p>
+  {% for item in individual_items %}
+  {% set p = item.get('payload') or {} %}
+  <article class="report-pain" id="finding-{{ item.get('item_key') }}">
+    <div class="report-pain-head">
+      <h4>{{ item.get('title') }}</h4>
+      {% include "report_partials/_finding_controls.html" %}
+      <span class="tag tag-warn">个别提及</span>
+    </div>
+    {% if item.get('summary') %}<p class="report-pain-desc">{{ item.get('summary') }}</p>{% endif %}
+    <dl class="report-kv">
+      <div><dt>雷点类型</dt><dd>{{ p.get('risk_type') or item.get('category') or '—' }}</dd></div>
+      <div><dt>独立证据</dt><dd>{{ item.get('frequency', 0) }} 条</dd></div>
+      <div><dt>平台分布</dt><dd>
+        {% for plat, count in (p.get('platform_distribution') or {}).items() %}
+        <span class="tag">{{ platform_label(plat) }} {{ count }}</span>
+        {% else %}<span class="muted">—</span>{% endfor %}
+      </dd></div>
+    </dl>
+  </article>
+  {% endfor %}
+</div>
+{% endif %}
+
+{% if reverse_items %}
+<div class="report-subsection">
+  <h4>反向样本</h4>
+  <p class="micro-note">与雷点并列展示，避免只放大负面。</p>
+  {% for item in reverse_items %}
+  {% set p = item.get('payload') or {} %}
+  <article class="report-pain" id="finding-{{ item.get('item_key') }}">
+    <div class="report-pain-head">
+      <h4>{{ item.get('title') }}</h4>
+      {% include "report_partials/_finding_controls.html" %}
+      <span class="tag tag-ok">反向样本</span>
+    </div>
+    {% if item.get('summary') %}<p class="report-pain-desc">{{ item.get('summary') }}</p>{% endif %}
+    <dl class="report-kv">
+      <div><dt>涉及对象</dt><dd>{{ (p.get('objects') or [])|join('、') or '—' }}</dd></div>
+      <div><dt>独立证据</dt><dd>{{ item.get('frequency', 0) }} 条</dd></div>
+      <div><dt>平台分布</dt><dd>
+        {% for plat, count in (p.get('platform_distribution') or {}).items() %}
+        <span class="tag">{{ platform_label(plat) }} {{ count }}</span>
+        {% else %}<span class="muted">—</span>{% endfor %}
+      </dd></div>
+    </dl>
+  </article>
+  {% endfor %}
+</div>
+{% endif %}
+
+<div class="report-section-head">
+  <span class="section-num">02</span>
+  <h3>对象分布</h3>
+  <p>指定对象或高频实体关联的主要雷点与正反样本</p>
+</div>
+{% if view.objects %}
+  {% for item in view.objects %}
+  {% set p = item.get('payload') or {} %}
+  <article class="report-pain" id="finding-{{ item.get('item_key') }}">
+    <div class="report-pain-head">
+      <h4>{{ item.get('title') }}</h4>
+      {% include "report_partials/_finding_controls.html" %}
+      <span class="tag">负向 {{ p.get('negative_count', 0) }} · 反向 {{ p.get('reverse_count', 0) }}</span>
+    </div>
+    {% if item.get('summary') %}<p class="report-pain-desc">{{ item.get('summary') }}</p>{% endif %}
+    <dl class="report-kv">
+      <div><dt>关联雷点</dt><dd>{{ (p.get('risk_types') or [])|join('、') or '—' }}</dd></div>
+      <div><dt>反向样本占比</dt><dd>{{ p.get('positive_ratio', 0) }}</dd></div>
+      <div><dt>独立证据</dt><dd>{{ item.get('frequency', 0) }} 条</dd></div>
+    </dl>
+  </article>
+  {% endfor %}
+{% else %}
+<p class="muted">本次未识别到可展示的对象分布。</p>
+{% endif %}
+
+<div class="report-section-head">
+  <span class="section-num">03</span>
+  <h3>触发条件</h3>
+  <p>出现 2 次及以上才作为条件特征展示</p>
+</div>
+{% if view.conditions %}
+  {% for item in view.conditions %}
+  {% set p = item.get('payload') or {} %}
+  <article class="report-pain" id="finding-{{ item.get('item_key') }}">
+    <div class="report-pain-head">
+      <h4>{{ item.get('title') }}</h4>
+      {% include "report_partials/_finding_controls.html" %}
+      <span class="tag">{{ item.get('frequency', 0) }} 条独立证据</span>
+    </div>
+    {% if item.get('summary') %}<p class="report-pain-desc">{{ item.get('summary') }}</p>{% endif %}
+    <dl class="report-kv">
+      <div><dt>关联雷点</dt><dd>{{ (p.get('risk_types') or [])|join('、') or '—' }}</dd></div>
+      <div><dt>涉及对象</dt><dd>{{ (p.get('objects') or [])|join('、') or '—' }}</dd></div>
+    </dl>
+  </article>
+  {% endfor %}
+{% else %}
+<p class="muted">本次未发现出现 2 次及以上的触发条件。</p>
+{% endif %}
+
+<div class="report-section-head">
+  <span class="section-num">04</span>
+  <h3>购前确认项</h3>
+  <p>由雷点反向生成的核对问题，每条带证据来源</p>
+</div>
+{% if view.checks %}
+  {% for item in view.checks %}
+  <article class="report-pain" id="finding-{{ item.get('item_key') }}">
+    <div class="report-pain-head">
+      <h4>{{ item.get('title') }}</h4>
+      {% include "report_partials/_finding_controls.html" %}
+    </div>
+    {% if item.get('summary') %}<p class="report-pain-desc">{{ item.get('summary') }}</p>{% endif %}
+  </article>
+  {% endfor %}
+{% else %}
+<p class="muted">本次未生成购前确认项。</p>
+{% endif %}

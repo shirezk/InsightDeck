@@ -1,0 +1,33 @@
+# Python / 本地环境
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.DS_Store
+
+# 密钥、登录态与本机配置（永不提交）
+.env
+.env.*
+!.env.example
+cookies.json
+bili_credential.json
+storage_state.json
+config/config.yaml
+
+# 运行时数据与构建产物
+data/
+reports/
+*.sqlite3
+*.db
+*.log
+build/
+dist/
+tools/
+.screenshots/
+
+# 本地工具配置、内部方案与个人内容（不随公开仓库推送）
+.trae/
+docs/
+social/
+insightdeck-*/

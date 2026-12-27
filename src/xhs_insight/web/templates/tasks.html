@@ -1,0 +1,81 @@
+{% extends "base.html" %}
+{% block title %}任务 · 洞察台 InsightDeck{% endblock %}
+{% block eyebrow %}TASKS / 研究档案{% endblock %}
+{% block page_heading %}任务{% endblock %}
+
+{% block content %}
+<div class="page-intro">
+  <div>
+    <span class="kicker">RESEARCH ARCHIVE</span>
+    <h2>每一次采集与判断，都留有记录。</h2>
+    <p>任务状态、数据源尝试、降级原因、质量分与报告都会写入本机 SQLite，可随时回看与重新分析。</p>
+  </div>
+  <a class="btn btn-primary" href="/">新建研究 <span aria-hidden="true">→</span></a>
+</div>
+
+<div class="filter-bar">
+  <nav class="filter-tabs" aria-label="任务状态筛选">
+    {% for key, label, count in filters %}
+    <a class="filter-tab {% if active_filter == key %}is-active{% endif %}"
+       href="/tasks?status={{ key }}{% if query %}&q={{ query|urlencode }}{% endif %}">
+      {{ label }}<span class="tab-count">{{ count }}</span>
+    </a>
+    {% endfor %}
+  </nav>
+  <form class="search-form" method="get" action="/tasks">
+    <input type="hidden" name="status" value="{{ active_filter }}">
+    <label class="sr-only" for="taskSearch">按关键词筛选</label>
+    <input id="taskSearch" type="search" name="q" value="{{ query }}" placeholder="按关键词筛选…">
+    <button type="submit" class="btn btn-ghost btn-small">筛选</button>
+    {% if query %}<a class="btn btn-ghost btn-small" href="/tasks?status={{ active_filter }}">清空</a>{% endif %}
+  </form>
+</div>
+
+{% if tasks %}
+<div class="card archive-card">
+  <div class="archive-head">
+    <span>关键词</span>
+    <span>状态</span>
+    <span>来源与样本</span>
+    <span>质量分</span>
+    <span>创建时间</span>
+  </div>
+  <ul class="archive-list">
+    {% for task in tasks %}
+    <li>
+      <a class="archive-row" href="/tasks/{{ task.id }}">
+        <span class="archive-keyword">
+          <strong>{{ task.keyword }}</strong>
+          <small class="mono">{{ task.short_id }}{% if task.demo_mode %} · DEMO{% endif %}</small>
+        </span>
+        <span class="archive-status">
+          <span class="status-pill tone-{{ task.status_tone }}"><span class="dot"></span>{{ task.status_label }}</span>
+          {% if task.degraded %}<span class="tag tag-warn">降级</span>{% endif %}
+        </span>
+        <span class="archive-source">
+          <span>{{ task.source_used or '尚无来源' }}</span>
+          <small>{{ task.notes_count }} 笔记 · {{ task.comments_count }} 评论{% if task.cache_hit %} · 缓存{% endif %}</small>
+        </span>
+        <span class="archive-quality">
+          {% if task.quality_score is not none %}
+          <strong>{{ task.quality_score }}</strong>
+          <span class="mini-bar"><i style="width: {{ task.quality_score }}%"></i></span>
+          {% else %}
+          <span class="muted">—</span>
+          {% endif %}
+        </span>
+        <span class="archive-time">{{ task.created_short }}</span>
+      </a>
+    </li>
+    {% endfor %}
+  </ul>
+</div>
+{% else %}
+<div class="card empty-state empty-large">
+  <span class="empty-mark" aria-hidden="true">∅</span>
+  <h4>{% if query or active_filter != 'all' %}当前筛选条件下没有任务{% else %}还没有研究记录{% endif %}</h4>
+  <p>换一个筛选条件，或者回到概览发起一次新的关键词研究。</p>
+  <a class="btn btn-primary" href="/">去发起研究</a>
+</div>
+{% endif %}
+{% endblock %}

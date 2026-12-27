@@ -1,0 +1,440 @@
+{% extends "base.html" %}
+{% block title %}{{ task.keyword }} {% if doc.template_id == 'pain_point' %}报告{% else %}{{ doc.template_name }}{% endif %} · 洞察台 InsightDeck{% endblock %}
+{% block eyebrow %}REPORT / {{ doc.status|upper }}{% endblock %}
+{% block page_heading %}研究报告{% endblock %}
+{% block body_class %}report-page{% endblock %}
+
+{% block content %}
+{% set version_query = '?report_id=' ~ report.id if selected_is_historical else '' %}
+{% if selected_is_historical %}
+<div class="notice-banner no-print" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:12px 16px;margin-bottom:14px;border:1px solid var(--line);border-radius:12px;background:var(--paper-2);">
+  <span>正在查看历史版本：{{ report.created_display or report.created_at }}（报告 {{ report.id[:8] }}）。当前最新版本已保留，可随时切换。</span>
+  <a class="btn btn-small btn-primary" href="/reports/{{ task.id }}">返回最新报告</a>
+</div>
+{% endif %}
+<div class="report-toolbar no-print">
+  <div class="report-toolbar-left">
+    <a class="btn btn-small btn-ghost" href="/tasks/{{ task.id }}">← 返回任务</a>
+    <a class="text-link" href="/reports">报告中心</a>
+  </div>
+  <div class="toolbar-actions">
+    {% if previous_task_id %}
+    <a class="btn btn-small" href="/compare?left={{ previous_task_id }}&right={{ task.id }}">与上次对比</a>
+    {% endif %}
+    <a class="btn btn-small" href="/eval?keyword={{ task.keyword | urlencode }}">效果评估</a>
+    <button class="btn btn-small" type="button" data-report-golden="{{ task.id }}">加入黄金集</button>
+    <a class="btn btn-small" href="/tasks/{{ task.id }}/data">采集原文</a>
+    <a class="btn btn-small" href="/tasks/{{ task.id }}?reanalyze=1" data-report-reanalyze>用其他模板分析</a>
+    <a class="btn btn-small" href="/reports/{{ task.id }}/share{{ version_query }}" target="_blank" rel="noopener">只读分享页</a>
+    {% if report_versions and report_versions|length > 1 %}
+    <details class="menu">
+      <summary class="btn btn-small">历史版本（{{ report_versions|length }}） <span class="caret" aria-hidden="true">▾</span></summary>
+      <div class="menu-panel menu-panel-right">
+        {% for ver in report_versions %}
+        <a class="menu-item{% if ver.report_id == selected_report_id %} is-active{% endif %}"
+           href="/reports/{{ task.id }}{% if not ver.is_current %}?report_id={{ ver.report_id }}{% endif %}">
+          {{ ver.created_display }} · {{ '当前最新' if ver.is_current else '历史版本' }} · {{ ver.template_name }}
+        </a>
+        {% endfor %}
+      </div>
+    </details>
+    {% endif %}
+    <details class="menu">
+      <summary class="btn btn-small">导出 <span class="caret" aria-hidden="true">▾</span></summary>
+      <div class="menu-panel menu-panel-right">
+        <a class="menu-item" href="/reports/{{ task.id }}/download/md{{ version_query }}">下载 Markdown</a>
+        <a class="menu-item" href="/reports/{{ task.id }}/download/json{{ version_query }}">下载 JSON</a>
+        <a class="menu-item" href="/reports/{{ task.id }}/download/csv{{ version_query }}">下载 CSV</a>
+        <a class="menu-item" href="/reports/{{ task.id }}/download/html{{ version_query }}">下载 HTML</a>
+        <div class="menu-sep" role="separator"></div>
+        <a class="menu-item" href="/reports/{{ task.id }}/download/package{{ version_query }}">打包下载 ZIP</a>
+        <button class="menu-item" type="button" data-copy-url="/reports/{{ task.id }}/share{{ version_query }}" data-copy-message="已复制只读分享链接">复制只读分享链接</button>
+      </div>
+    </details>
+    <button class="btn btn-small" type="button" id="printReport">打印 / 存为 PDF</button>
+  </div>
+</div>
+
+<article class="report-sheet">
+  <header class="report-cover">
+    <div class="report-cover-top">
+      <span class="kicker">{% if doc.template_id == 'pitfall' %}PITFALL AVOIDANCE REPORT{% elif doc.template_id == 'buying_compare' %}BUYING COMPARISON REPORT{% elif doc.template_id == 'content_insight' %}CONTENT INSIGHT REPORT{% elif doc.template_id == 'voc' %}VOC REPORT{% elif doc.template_id == 'category_landscape' %}CATEGORY LANDSCAPE REPORT{% elif doc.template_id == 'monitoring' %}MONITORING ALERT REPORT{% elif doc.template_id == 'recommendation' %}RECOMMENDATION REPORT{% elif doc.template_id == 'pain_point' %}PAIN-POINT OPPORTUNITY REPORT{% else %}TEMPLATE REPORT · {{ doc.template_name }}{% endif %}</span>
+      <span class="status-pill tone-{% if doc.status == 'complete' %}ok{% else %}amber{% endif %}">
+        <span class="dot"></span>{% if doc.status == 'complete' %}完整报告{% else %}{% if doc.template_id == 'pain_point' %}统计型兜底报告{% else %}部分结果（降级）{% endif %}{% endif %}
+      </span>
+    </div>
+    <h2>{{ doc.keyword }}<span class="cover-sub">{% if doc.template_id == 'pain_point' %}痛点机会报告{% else %}{{ doc.template_name }}{% endif %}</span>
+      <span class="tag" data-report-template="{{ doc.template_id }}">{{ doc.template_name }} v{{ doc.template_version }}</span>
+    </h2>
+    <div class="report-meta-grid">
+      <div><span>生成时间</span><strong>{{ doc.generated_display }}</strong></div>
+      <div><span>数据来源</span><strong>{{ doc.source_used or '—' }}</strong></div>
+      <div><span>样本质量分</span><strong>{{ doc.stats.quality_score }}</strong></div>
+      <div><span>模板</span><strong>{{ doc.template_name }} v{{ doc.template_version }}</strong></div>
+      <div><span>任务编号</span><strong class="mono">{{ task.short_id }}</strong></div>
+    </div>
+    {% if doc.degraded or doc.status != 'complete' or (doc.stats.quality_score or 0) < 60 or template_warnings %}
+    <div class="report-warning">
+      {% if doc.degraded %}<span>采集降级：{{ FALLBACK_LABELS.get(doc.fallback_reason, doc.fallback_reason) }}</span>{% endif %}
+      {% if doc.status != 'complete' %}<span>{% if doc.template_id == 'pain_point' %}统计型兜底报告，不含完整模型结论{% else %}部分结果：样本未达模板门槛或分析存在降级，结论仅作观察参考{% endif %}</span>{% endif %}
+      {% if (doc.stats.quality_score or 0) < 60 %}<span>样本质量偏低，结论仅供参考</span>{% endif %}
+      {% for warning in template_warnings %}<span>{{ warning }}</span>{% endfor %}
+    </div>
+    {% endif %}
+    {% if doc.summary %}<p class="report-summary">{{ doc.summary }}</p>{% endif %}
+  </header>
+
+  <section class="report-section">
+    <div class="report-section-head">
+      <span class="section-num">00</span>
+      <h3>样本与来源</h3>
+      <p>样本口径、质量分项与数据源尝试记录</p>
+    </div>
+    <div class="report-meta-cols">
+      <div class="report-panel">
+        <h4>样本说明</h4>
+        <table class="data-table">
+          <tbody>
+            {% set cu = doc.corpus_usage or {} %}
+            <tr>
+              <th>实际进入分析语料</th>
+              <td>
+                {% if cu.get('recorded') %}
+                <strong>{{ cu.get('analyzed_notes', 0) }}</strong> / {{ cu.get('collected_notes', 0) }} 篇笔记（{{ cu.get('note_coverage_pct') if cu.get('note_coverage_pct') is not none else '—' }}%）
+                · <strong>{{ cu.get('analyzed_comments', 0) }}</strong> / {{ cu.get('collected_comments', 0) }} 条评论（{{ cu.get('comment_coverage_pct') if cu.get('comment_coverage_pct') is not none else '—' }}%）
+                {% if cu.get('chunks') %}
+                <br><span class="muted">实际分块 {{ cu.get('chunks') }} 块{% if cu.get('chunk_limit') %} / 上限 {{ cu.get('chunk_limit') }} 块{% endif %}{% if cu.get('chunk_token_budget') %} · 单块 token 预算 {{ cu.get('chunk_token_budget') }}{% endif %}{% if cu.get('truncated') %} · 存在语料截断{% endif %}</span>
+                {% elif cu.get('truncated') %}
+                <br><span class="tag tag-warn">存在语料截断</span>
+                {% endif %}
+                {% else %}
+                <span class="muted">旧版本报告未记录实际进入分析的笔记/评论数，重新分析后可查看。</span>
+                {% endif %}
+              </td>
+            </tr>
+            {% set ap = doc.analysis_plan or {} %}
+            {% set ap_actual = ap.get('actual') or {} %}
+            {% if ap %}
+            <tr>
+              <th>分析方案</th>
+              <td>
+                <strong>{{ ap.get('label') or ap.get('mode') }}</strong>
+                <span class="muted">（{{ ap.get('mode') }}）</span>
+                · 计划 {{ ap.get('chunks', 0) }} 块 / 预计 {{ ap.get('calls', 0) }} 次调用
+                · 实际 {{ ap_actual.get('chunks', 0) }} 块 / {{ ap_actual.get('calls', 0) }} 次调用
+                {% if ap.get('truncated') %}<span class="tag tag-warn">计划存在截断</span>{% endif %}
+              </td>
+            </tr>
+            <tr>
+              <th>分析费用估算</th>
+              <td>
+                {% if ap.get('pricing_configured') %}
+                当前{{ '空闲时段' if ap.get('pricing_period') == 'off_peak' else '高峰时段' }}预计 {{ ap.get('currency', 'CNY') }} {{ ap.get('estimated_cost') }}
+                {% if ap.get('off_peak_cost') is not none %} · 空闲时段约 {{ ap.get('currency', 'CNY') }} {{ ap.get('off_peak_cost') }}{% endif %}
+                {% if ap.get('worst_case_cost') is not none %} · 全未命中上限 {{ ap.get('currency', 'CNY') }} {{ ap.get('worst_case_cost') }}{% endif %}
+                · 实际约 {{ ap.get('currency', 'CNY') }} {{ ap_actual.get('cost_estimate', 0) }}
+                {% if ap_actual.get('cache_hit_tokens') or ap_actual.get('cache_miss_tokens') %}（实际缓存命中 {{ ap_actual.get('cache_hit_tokens', 0) }} / 未命中 {{ ap_actual.get('cache_miss_tokens', 0) }} token）{% endif %}
+                {% else %}
+                未配置模型单价，仅统计 token：预计输入 {{ ap.get('input_tokens', 0) }} / 输出 {{ ap.get('output_tokens', 0) }}；实际输入 {{ ap_actual.get('prompt_tokens', 0) }} / 输出 {{ ap_actual.get('completion_tokens', 0) }}
+                {% endif %}
+              </td>
+            </tr>
+            {% endif %}
+            <tr><th>有效笔记</th><td>{{ doc.stats.notes }}</td></tr>
+            <tr><th>提示词版本</th><td><span class="mono">{{ doc.prompt_version or '—' }}</span></td></tr>
+            <tr><th>评论总数</th><td>{{ doc.stats.comments }}</td></tr>
+            <tr><th>去重后有效评论</th><td>{{ doc.stats.effective_comments }}</td></tr>
+            <tr><th>质量总分</th><td><strong>{{ doc.stats.quality_score }}</strong> / 100</td></tr>
+            {% if doc.stats.quality_components %}
+            <tr>
+              <th>质量分项</th>
+              <td>
+                完整性 {{ doc.stats.quality_components.get('completeness', '—') }} ·
+                评论量 {{ doc.stats.quality_components.get('comment_volume', '—') }} ·
+                有效文本 {{ doc.stats.quality_components.get('effective_text', '—') }} ·
+                新鲜度 {{ doc.stats.quality_components.get('freshness', '—') }}
+              </td>
+            </tr>
+            {% endif %}
+            <tr><th>重复率 / 噪声率</th><td>{{ doc.stats.duplicate_ratio }} / {{ doc.stats.noise_ratio }}</td></tr>
+            <tr><th>内容陈旧 / 语料截断</th><td>{{ '是' if doc.stats.stale else '否' }} / {{ '是' if doc.stats.truncated else '否' }}</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="report-panel">
+        <h4>采集与降级记录</h4>
+        {% if doc.sources_tried %}
+        <table class="data-table compact">
+          <thead><tr><th>数据源</th><th>平台</th><th>结果</th><th>错误</th><th>笔记/评论</th><th>耗时</th></tr></thead>
+          <tbody>
+            {% for item in doc.sources_tried %}
+            <tr>
+              <td><span class="source-name">{{ item.source_id }}</span></td>
+              <td>{{ platform_label(item.platform) if item.platform else '—' }}</td>
+              <td>{{ OUTCOME_LABELS.get(item.outcome, item.outcome) }}</td>
+              <td>{{ item.error_type or '—' }}</td>
+              <td>{{ item.notes_valid }} / {{ item.comments_valid }}</td>
+              <td>{{ item.latency_ms|duration }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+        {% else %}
+        <p class="muted">本次任务未记录数据源尝试（可能命中缓存或使用人工导入）。</p>
+        {% endif %}
+      </div>
+    </div>
+    {% if doc.platform_stats %}
+    <div class="report-panel platform-panel">
+      <h4>平台分解</h4>
+      <div class="table-wrap">
+        <table class="data-table compact">
+          <thead><tr><th>平台</th><th>状态</th><th>笔记</th><th>评论</th><th>有效评论</th><th>质量分</th><th>说明</th></tr></thead>
+          <tbody>
+            {% for st in doc.platform_stats %}
+            <tr>
+              <td><strong>{{ st.label or platform_label(st.platform) }}</strong></td>
+              <td>{{ '达标' if st.status == 'ok' else ('降级' if st.status == 'degraded' else '失败') }}</td>
+              <td>{{ st.notes }}</td>
+              <td>{{ st.comments }}</td>
+              <td>{{ st.effective_comments }}</td>
+              <td>{{ st.quality_score }}</td>
+              <td class="cell-note">{{ st.error or '—' }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% if doc.platform_breakdown %}
+      <div class="platform-breakdown">
+        <h5>痛点证据的平台来源</h5>
+        <ul class="breakdown-list">
+          {% for row in doc.platform_breakdown %}
+          <li>
+            <strong>#{{ row.rank }} {{ row.title }}</strong>
+            {% for plat, count in row.platforms.items() %}
+            <span class="tag">{{ platform_label(plat) }} {{ count }}</span>
+            {% else %}
+            <span class="muted">—</span>
+            {% endfor %}
+          </li>
+          {% endfor %}
+        </ul>
+      </div>
+      {% endif %}
+      {% set cp = doc.cross_platform_summary or {} %}
+      {% set cross_noun = '痛点' if doc.template_id == 'pain_point' else '主题' %}
+      {% if cp.get('multi_platform') and doc.platform_matrix %}
+      <div class="platform-cross">
+        <h5>跨平台共识与平台特有{{ cross_noun }}</h5>
+        <div class="cross-grid">
+          <div class="cross-card">
+            <span class="eyebrow">CONSENSUS</span>
+            <strong>跨平台共识 · {{ cp.get('consensus_count', 0) }} 个</strong>
+            {% if cp.get('consensus') %}
+            <ul class="breakdown-list">
+              {% for item in cp.get('consensus') %}
+              <li>#{{ item.rank }} {{ item.title }}
+                {% for plat in item.platforms %}<span class="tag">{{ platform_label(plat) }}</span>{% endfor %}
+              </li>
+              {% endfor %}
+            </ul>
+            {% else %}<p class="muted">本次样本尚未出现跨平台共识{{ cross_noun }}。</p>{% endif %}
+          </div>
+          <div class="cross-card">
+            <span class="eyebrow">PLATFORM-SPECIFIC</span>
+            <strong>平台特有 · {{ cp.get('platform_specific_count', 0) }} 个</strong>
+            {% if cp.get('platform_specific') %}
+            <ul class="breakdown-list">
+              {% for item in cp.get('platform_specific') %}
+              <li>#{{ item.rank }} {{ item.title }}
+                <span class="tag tag-warn">{{ platform_label(item.platform) }}</span>
+              </li>
+              {% endfor %}
+            </ul>
+            {% else %}<p class="muted">本次样本没有单平台特有{{ cross_noun }}。</p>{% endif %}
+          </div>
+        </div>
+        {% if doc.platform_matrix %}
+        <div class="matrix-wrap table-wrap">
+          <h5>平台差异矩阵（证据数 / {{ cross_noun }}内占比）</h5>
+          <table class="data-table compact">
+            <thead>
+              <tr>
+                <th>{{ cross_noun }}</th>
+                {% for plat in cp.get('platforms', []) %}<th>{{ platform_label(plat) }}</th>{% endfor %}
+                <th>范围</th>
+                <th>差异解读</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for row in doc.platform_matrix %}
+              <tr>
+                <td><strong>#{{ row.rank }} {{ row.title }}</strong></td>
+                {% for plat in cp.get('platforms', []) %}
+                <td>
+                  {% set cnt = row.platform_counts.get(plat, 0) %}
+                  {% if cnt %}
+                  {{ cnt }} <span class="muted">（{{ ((row.platform_shares.get(plat, 0) * 100) | round(0) | int) }}%）</span>
+                  {% else %}—{% endif %}
+                </td>
+                {% endfor %}
+                <td>
+                  {% if row.scope == 'consensus' %}<span class="tag tag-ok">跨平台共识</span>
+                  {% elif row.scope == 'platform_specific' %}<span class="tag tag-warn">平台特有</span>
+                  {% else %}<span class="tag">单平台</span>{% endif %}
+                </td>
+                <td class="cell-note micro-note">{{ row.platform_interpretation or '—' }}</td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% endif %}
+      </div>
+      {% endif %}
+    </div>
+    {% endif %}
+  </section>
+
+  {% if doc.template_id == 'pain_point' %}
+  <div id="templateReportBody" data-template-id="pain_point">
+  {% if doc.pain_points %}
+  <section class="report-section">
+    <div class="report-section-head">
+      <span class="section-num">01</span>
+      <h3>痛点排行榜</h3>
+      <p>按机会分从高到低排列，每条证据均可在本次采集样本中回溯</p>
+    </div>
+    <p class="micro-note no-print" id="feedbackSummary" data-useful="{{ feedback_counts.useful }}" data-useless="{{ feedback_counts.useless }}">人工反馈：有用 <strong>{{ feedback_counts.useful }}</strong> · 无用 <strong>{{ feedback_counts.useless }}</strong>（点击痛点旁按钮标记，将按提示词版本汇总到用量页）</p>
+    {% for p in doc.pain_points %}
+    <article class="report-pain">
+      <div class="report-pain-head">
+        <span class="report-rank">{{ "%02d"|format(p.rank) }}</span>
+        <h4>{{ p.title }}</h4>
+        {% set fb = feedback_map.get(p.rank) %}
+        <div class="pain-feedback no-print" role="group" aria-label="痛点 {{ p.rank }} 反馈">
+          <button class="feedback-btn{% if fb and fb.verdict == 'useful' %} is-active{% endif %}" type="button"
+                  data-pain-feedback data-task-id="{{ task.id }}" data-pain-rank="{{ p.rank }}"
+                  data-pain-verdict="useful" data-pain-title="{{ p.title }}"
+                  aria-pressed="{{ 'true' if fb and fb.verdict == 'useful' else 'false' }}">有用</button>
+          <button class="feedback-btn{% if fb and fb.verdict == 'useless' %} is-active{% endif %}" type="button"
+                  data-pain-feedback data-task-id="{{ task.id }}" data-pain-rank="{{ p.rank }}"
+                  data-pain-verdict="useless" data-pain-title="{{ p.title }}"
+                  aria-pressed="{{ 'true' if fb and fb.verdict == 'useless' else 'false' }}">无用</button>
+        </div>
+        <span class="score-pill" title="机会分">{{ p.opportunity_score }}</span>
+      </div>
+      {% if p.description %}<p class="report-pain-desc">{{ p.description }}</p>{% endif %}
+      <dl class="report-kv">
+        <div><dt>目标人群</dt><dd>{{ p.persona or '—' }}</dd></div>
+        <div><dt>使用场景</dt><dd>{{ p.scenario or '—' }}</dd></div>
+        <div><dt>现有替代</dt><dd>{{ p.current_alternative or '—' }}</dd></div>
+        <div><dt>核心抱怨</dt><dd>{{ p.complaint or '—' }}</dd></div>
+        <div><dt>需求信号</dt><dd>{{ WILLINGNESS_LABELS.get(p.willingness_signal, p.willingness_signal) }}</dd></div>
+        <div><dt>评分细节</dt><dd>频次 {{ p.frequency }} · 强度 {{ p.intensity }}/5 · 解决缺口 {{ p.solution_gap }}/5</dd></div>
+      </dl>
+      {% if p.evidence %}
+      <div class="report-evidence">
+        {% for ev in p.evidence %}
+        <blockquote>
+          <p>{{ ev.quote }}</p>
+          <cite>
+            {{ platform_label(ev.platform) }} · {{ '评论' if ev.type == 'comment' else '笔记' }} · {{ ev.id }}
+            <a class="text-link no-print" href="/tasks/{{ task.id }}/data?highlight={{ ev.type }}-{{ ev.id }}#{{ 'note' if ev.type == 'note' else 'comment' }}-{{ ev.id }}">查看原文</a>
+          </cite>
+        </blockquote>
+        {% endfor %}
+      </div>
+      {% endif %}
+    </article>
+    {% endfor %}
+  </section>
+  {% endif %}
+  {% else %}
+  <section class="report-section" id="templateReportBody" data-template-id="{{ doc.template_id }}">
+    {% include template_partial %}
+  </section>
+  {% endif %}
+
+  {% set ws_entities = (view.web_supplement or {}).get('entities') or [] %}
+  {% if ws_entities %}{% include "report_partials/third_party.html" %}{% endif %}
+
+  {% if doc.excerpts %}
+  <section class="report-section">
+    <div class="report-section-head">
+      <span class="section-num">A</span>
+      <h3>匿名原文摘录</h3>
+      <p>按点赞数降序展示前 10 条，用于模型失败时的兜底阅读</p>
+    </div>
+    <ol class="excerpt-list">
+      {% for item in doc.excerpts %}
+      <li>
+        <p>{{ item.quote }}</p>
+        <span>
+          {{ platform_label(item.platform) }} · {{ '评论' if item.type == 'comment' else '笔记' }} · {{ item.id }} · 点赞 {{ item.likes }}
+          <a class="text-link no-print" href="/tasks/{{ task.id }}/data?highlight={{ item.type }}-{{ item.id }}#{{ 'note' if item.type == 'note' else 'comment' }}-{{ item.id }}">查看原文</a>
+        </span>
+      </li>
+      {% endfor %}
+    </ol>
+  </section>
+  {% endif %}
+
+  {% if doc.template_id == 'pain_point' %}
+  <section class="report-section">
+    <div class="report-section-head">
+      <span class="section-num">02</span>
+      <h3>机会与内容选题建议</h3>
+      <p>三条可直接进入选题验证的方向</p>
+    </div>
+    {% if doc.opportunities %}
+    <div class="report-opps">
+      {% for opp in doc.opportunities %}
+      <article>
+        <span class="opp-index">0{{ loop.index }}</span>
+        <h4>{{ opp.title }}</h4>
+        <p>{{ opp.rationale }}</p>
+        <dl>
+          <div><dt>目标人群</dt><dd>{{ opp.target_persona or '—' }}</dd></div>
+          <div><dt>内容切入</dt><dd>{{ opp.content_angle or '—' }}</dd></div>
+        </dl>
+        <div class="opp-ranks">
+          {% for r in opp.pain_ranks %}<span class="tag">痛点 #{{ r }}</span>{% endfor %}
+        </div>
+      </article>
+      {% endfor %}
+    </div>
+    {% else %}
+    <p class="muted">本次未生成机会与选题建议（统计型兜底报告不包含模型结论）。</p>
+    {% endif %}
+  </section>
+  </div>
+  {% endif %}
+
+  <section class="report-section">
+    <div class="report-section-head">
+      <span class="section-num">03</span>
+      <h3>局限性与声明</h3>
+    </div>
+    <ul class="limitation-list">
+      {% for item in report_limitations %}<li>{{ item }}</li>{% endfor %}
+      <li class="disclaimer">{{ doc.disclaimer or '本报告由 AI 辅助分析，仅基于样本，不代表全平台；请在决策前核实原始信息。' }}</li>
+    </ul>
+  </section>
+
+  <footer class="report-footer">
+    <div>
+      <span>LLM 模型：{{ doc.llm.models_used|join('、') if doc.llm.models_used else '未调用' }}</span>
+      <span>调用 {{ doc.llm.calls }} 次 · tokens {{ doc.llm.prompt_tokens }} / {{ doc.llm.completion_tokens }}</span>
+      <span>备用模型：{{ '已使用' if doc.llm.fallback_used else '未使用' }}</span>
+    </div>
+    <div class="mono">洞察台 InsightDeck · report {{ doc.report_id[:8] }} · task {{ task.short_id }}</div>
+  </footer>
+</article>
+
+<details class="raw-details no-print">
+  <summary>查看 Markdown 原文</summary>
+  <pre class="raw-md">{{ markdown }}</pre>
+</details>
+{% endblock %}

@@ -1,0 +1,475 @@
+{% extends "base.html" %}
+{% block title %}数据与备份 · 洞察台 InsightDeck{% endblock %}
+{% block eyebrow %}DATA / 存储与清理{% endblock %}
+{% block page_heading %}数据与备份{% endblock %}
+
+{% block content %}
+<div class="page-intro">
+  <div>
+    <span class="kicker">LOCAL STORAGE</span>
+    <h2>数据都在本机，备份和清理由你决定。</h2>
+    <p>研究数据保存在 SQLite 与 reports 目录。可以下载一份一致性备份，也可以按保留天数预览并清理过期任务。</p>
+  </div>
+  <div class="toolbar-actions">
+    <a class="btn" href="/data/export">导出报告归档 ZIP</a>
+    <a class="btn btn-primary" href="/data/backup">下载数据库备份</a>
+  </div>
+</div>
+
+<section class="stat-grid">
+  <div class="stat-card">
+    <span class="stat-label">数据库大小</span>
+    <strong class="stat-value">{{ (stats.size_bytes / 1024) | round(1) }} KB</strong>
+    <span class="stat-foot mono">{{ stats.db_path }}</span>
+  </div>
+  <div class="stat-card">
+    <span class="stat-label">任务 / 报告</span>
+    <strong class="stat-value">{{ stats.counts.tasks }} / {{ stats.counts.reports }}</strong>
+    <span class="stat-foot">任务及其级联数据可整体清理</span>
+  </div>
+  <div class="stat-card">
+    <span class="stat-label">笔记 / 评论</span>
+    <strong class="stat-value">{{ stats.counts.notes }} / {{ stats.counts.comments }}</strong>
+    <span class="stat-foot">均已脱敏，按任务隔离</span>
+  </div>
+  <div class="stat-card">
+    <span class="stat-label">订阅规则 / LLM 调用</span>
+    <strong class="stat-value">{{ stats.counts.watch_rules }} / {{ stats.counts.llm_calls }}</strong>
+    <span class="stat-foot">默认保留 {{ retention_days }} 天</span>
+  </div>
+</section>
+
+<nav class="data-nav" aria-label="页面内跳转">
+  <a href="#models">模型与密钥</a>
+  <a href="#webSupplement">网页搜索补充</a>
+  <a href="#backup">备份与清理</a>
+  <a href="#logs">事件日志</a>
+  <a href="#compliance">访问与合规</a>
+</nav>
+
+<section class="data-section anchor-section" id="models">
+  <div class="section-head">
+    <div>
+      <span class="eyebrow">MODEL &amp; API KEYS</span>
+      <h2>模型与密钥</h2>
+    </div>
+    <p class="section-note">API Key 保存到本机 .env 并立即生效，页面不回显密钥</p>
+  </div>
+
+  <section class="card">
+    <div class="card-head row-head">
+      <div>
+        <span class="eyebrow">API KEYS</span>
+        <h3>模型 API Key</h3>
+      </div>
+      <span class="micro-note">保存到本机 .env（不提交 git，页面不回显密钥），立即生效</span>
+    </div>
+    <form id="llmKeysForm" class="settings-form" autocomplete="off">
+      <div class="keys-grid">
+        {% for key in llm_keys %}
+        <div class="key-item">
+          <label>{{ key.label }} API Key（{{ key.env }}）
+            <input type="password" id="llmKey{{ key.role|capitalize }}" maxlength="500" autocomplete="new-password"
+                   placeholder="{% if key.configured %}已配置，留空保持不变{% else %}粘贴 {{ key.model }} 的 API Key{% endif %}">
+          </label>
+          <label class="checkbox-inline llm-check">
+            <input type="checkbox" id="llmClear{{ key.role|capitalize }}">
+            清除已保存的{{ key.label }} Key
+          </label>
+        </div>
+        {% endfor %}
+      </div>
+      <div class="launch-actions">
+        <button class="btn btn-primary" type="submit" id="llmKeysSubmit">保存 API Key</button>
+        <span class="launch-note">当前状态：
+          {% for key in llm_keys %}{{ key.label }} {% if key.configured %}已配置{% else %}未配置{% endif %}{% if not loop.last %} · {% endif %}{% endfor %}
+          。Key 只写入本机 <span class="mono">{{ env_file_path }}</span> 并在当前进程立即生效。
+        </span>
+      </div>
+      <p class="form-error" id="llmKeysError" role="alert" hidden></p>
+    </form>
+    <p class="micro-note">未配置主模型 Key 时，真实模式会按设计降级输出统计型兜底报告；演示模式不需要 Key。备用模型还需在配置中提供非空 base_url 且启用备用模型，才会在主模型失败时切换。</p>
+  </section>
+
+  <details class="card collapsible" id="llmAdvanced">
+    <summary class="collapsible-summary">
+      <div class="collapsible-title">
+        <span class="eyebrow">MODEL &amp; BUDGET</span>
+        <h3>模型与预算配置</h3>
+      </div>
+      <span class="collapsible-meta">
+        <span class="mono">{{ llm_cfg.primary.model }}</span> · 输出预算 {{ llm_cfg.output_token_budget }} tokens
+        <span class="chevron" aria-hidden="true">▾</span>
+      </span>
+    </summary>
+    <div class="collapsible-body">
+      <p class="micro-note form-note-top">修改即时生效并保存到本机数据库，重启后保留。这里只修改模型与估算参数，不会读取或回显 API Key；主模型使用 <span class="mono">{{ llm_cfg.primary.base_url }}</span> 与 <span class="mono">{{ llm_cfg.primary.api_key_env }}</span>；备用模型使用 <span class="mono">{{ llm_cfg.fallback.base_url or '未配置服务地址' }}</span> 与 <span class="mono">{{ llm_cfg.fallback.api_key_env }}</span>。分析时系统会自动根据采集语料与所选档位分块并计算内部预算；生成报告前会展示三档方案与费用预估供确认。</p>
+      <form id="llmForm" class="settings-form" autocomplete="off">
+        <fieldset class="form-section">
+          <legend class="form-section-title">模型与连接</legend>
+          <div class="settings-grid">
+            <label>主模型名称
+              <input type="text" id="llmPrimaryModel" maxlength="120" value="{{ llm_cfg.primary.model }}" required>
+              <span class="field-hint">实际执行分析抽取和生成报告的主模型 ID，需要与已配置的主模型 API Key 匹配。</span>
+            </label>
+            <label class="checkbox-inline llm-check">
+              <input type="checkbox" id="llmFallbackEnabled" {% if llm_cfg.fallback.enabled %}checked{% endif %}>
+              启用备用模型
+              <span class="field-hint">主模型调用失败时自动切换到备用模型；需同时配置备用模型名、服务地址和备用 API Key。</span>
+            </label>
+            <label>备用模型名称
+              <input type="text" id="llmFallbackModel" maxlength="120" value="{{ llm_cfg.fallback.model }}">
+              <span class="field-hint">主模型不可用时使用的备用模型 ID；不启用备用模型时不会调用。</span>
+            </label>
+            <label>请求超时（秒）
+              <input type="number" id="llmTimeout" min="5" max="600" step="any" value="{{ llm_cfg.timeout_s }}" required>
+              <span class="field-hint">单次模型 HTTP 请求最长等待时间；超时按失败处理并进入重试或降级。</span>
+            </label>
+            <label>最大重试次数
+              <input type="number" id="llmMaxRetries" min="0" max="10" step="1" value="{{ llm_cfg.max_retries }}" required>
+              <span class="field-hint">单次模型调用遇到网络或服务异常后最多重试的次数，不包含首次请求。</span>
+            </label>
+            <label>最大修复次数
+              <input type="number" id="llmMaxRepairs" min="0" max="10" step="1" value="{{ llm_cfg.max_repairs }}" required>
+              <span class="field-hint">模型输出的 JSON 不合法或字段校验失败时，允许让模型“修复输出”的最大次数。</span>
+            </label>
+            <label>抽取温度
+              <input type="number" id="llmTempExtract" min="0" max="2" step="any" value="{{ llm_cfg.temperature.extract }}" required>
+              <span class="field-hint">分块抽取阶段的随机性：越低结论越稳定，越高越发散；建议保持默认 0.2。</span>
+            </label>
+            <label>聚类温度
+              <input type="number" id="llmTempCluster" min="0" max="2" step="any" value="{{ llm_cfg.temperature.cluster }}" required>
+              <span class="field-hint">聚类/归并阶段的随机性（痛点分析等使用），建议保持默认 0.2。</span>
+            </label>
+            <label>报告温度
+              <input type="number" id="llmTempReport" min="0" max="2" step="any" value="{{ llm_cfg.temperature.report }}" required>
+              <span class="field-hint">生成摘要和报告文字时的随机性，建议保持默认 0.3。</span>
+            </label>
+          </div>
+        </fieldset>
+        <fieldset class="form-section">
+          <legend class="form-section-title">自动分析方案</legend>
+          <div class="settings-grid">
+            <label>默认分析档位
+              <select id="llmAnalysisDefaultMode">
+                <option value="fast"{% if analysis_cfg.default_mode == 'fast' %} selected{% endif %}>快速（大块少调用，速度快、费用低）</option>
+                <option value="balanced"{% if analysis_cfg.default_mode == 'balanced' %} selected{% endif %}>均衡（推荐，兼顾召回与耗时）</option>
+                <option value="quality"{% if analysis_cfg.default_mode == 'quality' %} selected{% endif %}>质量（更小分块、上下文更聚焦）</option>
+              </select>
+              <span class="field-hint">生成报告前仍会展示快速 / 均衡 / 质量三档方案及预计分块、调用次数、token 与费用，由你选择确认；这里只决定默认推荐档位。Token 预算与分块参数由系统自动推导，普通使用无需填写下方高级设置。</span>
+            </label>
+          </div>
+        </fieldset>
+        <details class="advanced-sub" id="llmManualBudget">
+          <summary>高级设置：手动分块与 token 预算兜底（普通使用无需修改）</summary>
+          <p class="micro-note">开启“手动覆盖”后，系统不再按档位自动推导，而是直接使用下方固定的 token 预算、调用次数与分块参数；仅在需要人工兜底时使用。</p>
+          <label class="checkbox-inline llm-check">
+            <input type="checkbox" id="llmManualOverrideEnabled" {% if analysis_cfg.manual_override_enabled %}checked{% endif %}>
+            启用手动覆盖（使用下方固定分块与预算，不再自动推导）
+          </label>
+        <fieldset class="form-section">
+          <legend class="form-section-title">Token 预算与分块</legend>
+          <div class="settings-grid">
+            <label>输入 token 预算
+              <input type="number" id="llmInputBudget" min="1000" max="10000000" step="1" value="{{ llm_cfg.input_token_budget }}" required>
+              <span class="field-hint">单个任务所有模型调用累计可消耗的输入 token 上限；用尽后停止后续调用并标记降级/截断。</span>
+            </label>
+            <label>输出 token 预算
+              <input type="number" id="llmOutputBudget" min="500" max="2000000" step="1" value="{{ llm_cfg.output_token_budget }}" required>
+              <span class="field-hint">单个任务所有模型调用累计可生成的输出 token 上限；用尽后停止后续调用。</span>
+            </label>
+            <label>最大调用次数
+              <input type="number" id="llmMaxCalls" min="1" max="200" step="1" value="{{ llm_cfg.max_calls }}" required>
+              <span class="field-hint">单个任务最多调用模型的总次数，包含各分块抽取、聚类、生成报告以及修复/重试。</span>
+            </label>
+            <label>抽取分块上限
+              <input type="number" id="llmMaxChunks" min="1" max="100" step="1" value="{{ llm_cfg.max_extract_chunks }}" required>
+              <span class="field-hint">最多把多少个语料块送入模型抽取；超出的采集样本不参与分析，并在报告中标记“语料截断”。</span>
+            </label>
+            <label>单块 token 预算
+              <input type="number" id="llmChunkBudget" min="500" max="200000" step="1" value="{{ llm_cfg.chunk_token_budget }}" required>
+              <span class="field-hint">每个语料块的目标大小（约等于 token 数，系统按 1 token≈1.25 字符换算）；越大每块装得越多、请求越长。</span>
+            </label>
+            <label>单条笔记最大字符
+              <input type="number" id="llmMaxNoteChars" min="200" max="100000" step="1" value="{{ llm_cfg.max_note_chars }}" required>
+              <span class="field-hint">单篇笔记正文（含视频字幕/转写）进入语料前最多保留的字符数，超出部分会被截掉。</span>
+            </label>
+            <label>单篇笔记最多带入评论（0=不限制）
+              <input type="number" id="llmMaxCommentsPerNote" min="0" max="2000" step="1" value="{{ llm_cfg.corpus_max_comments_per_note }}" required>
+              <span class="field-hint">允许范围 0–2000；每篇笔记最多带入多少条高赞有效评论，0 表示不限制，所有去重去噪后的有效评论都进入语料。</span>
+            </label>
+            <label>最小证据保留比例
+              <input type="number" id="llmMinEvidence" min="0" max="1" step="any" value="{{ llm_cfg.min_evidence_keep_ratio }}" required>
+              <span class="field-hint">模型引用的原文片段通过逐字校验的最低比例（0–1）；低于该值会标记分析降级，提示抽取质量不可靠。</span>
+            </label>
+          </div>
+          <p class="micro-note form-section-note">
+            <strong>分块是怎么分的：</strong>系统会先过滤噪声和重复评论，再把“笔记正文 + 该笔记下的有效评论”作为条目放进语料。笔记会按平台轮流交错排列（平台内按点赞数从高到低），避免某个平台或少数高赞笔记占满全部语料；每篇笔记正文最多保留“单条笔记最大字符”，评论按点赞数从高到低带入，最多“单篇笔记最多带入评论”条（0 不限制）。随后按顺序把条目装进语料块，块内字符总量不超过“单块 token 预算 ÷ 0.8”，装不下就开下一块，最多生成“抽取分块上限”块；装不下的部分不会送入模型，并在报告中标记“语料截断”。<br>
+            <strong>分块后做什么：</strong>每个语料块会单独调用一次模型，让模型按当前模板的结构抽取主题/痛点/问题/商品等信息并附上原文引文；所有分块结果汇总后再做去重、引文逐字校验、频次与得分计算、归并排序，最后生成报告。每个分块至少消耗一次模型调用和相应 token，所以分块越多覆盖越全，但调用次数、耗时和费用也越高；分块太大则单次输入变长，可能触发输入预算不足或模型输出截断。
+          </p>
+        </fieldset>
+        <fieldset class="form-section">
+          <legend class="form-section-title">各阶段最大输出</legend>
+          <div class="settings-grid">
+            <label>抽取阶段最大输出
+              <input type="number" id="llmMaxExtract" min="256" max="100000" step="1" value="{{ llm_cfg.stage_max_tokens.extract }}" required>
+              <span class="field-hint">每个分块做抽取时，单次调用最多返回的 token 数；过小可能导致抽取 JSON 被截断。</span>
+            </label>
+            <label>聚类阶段最大输出
+              <input type="number" id="llmMaxCluster" min="256" max="100000" step="1" value="{{ llm_cfg.stage_max_tokens.cluster }}" required>
+              <span class="field-hint">聚类/归并阶段单次调用最多返回的 token 数（痛点分析等旧流程使用）。</span>
+            </label>
+            <label>报告阶段最大输出
+              <input type="number" id="llmMaxReport" min="256" max="100000" step="1" value="{{ llm_cfg.stage_max_tokens.report }}" required>
+              <span class="field-hint">生成摘要、洞察和报告文字时单次调用最多返回的 token 数。</span>
+            </label>
+            <label>修复阶段最大输出
+              <input type="number" id="llmMaxRepair" min="256" max="100000" step="1" value="{{ llm_cfg.stage_max_tokens.repair }}" required>
+              <span class="field-hint">模型输出 JSON 不合法、让模型重新修复时单次调用最多返回的 token 数。</span>
+            </label>
+          </div>
+        </fieldset>
+        </details>
+        <fieldset class="form-section">
+          <legend class="form-section-title">费用估算</legend>
+          <div class="settings-grid">
+            <label>价格来源
+              <select id="llmPricingSource">
+                <option value="custom"{% if pricing_source != 'deepseek_official' %} selected{% endif %}>自定义统一单价（下方输入，兼容旧配置）</option>
+                <option value="deepseek_official"{% if pricing_source == 'deepseek_official' %} selected{% endif %}>DeepSeek 官方价目（缓存命中 / 未命中 + 高峰 / 空闲时段）</option>
+              </select>
+              <span class="field-hint">选择“DeepSeek 官方价目”后，系统按内置价目自动区分输入缓存命中/未命中与高峰/空闲时段，并在确认方案时同时估算当前时段、空闲时段与全未命中上限；内置价目适用于 deepseek-flash 与 deepseek-v4-pro。</span>
+            </label>
+            <label>费用估算币种
+              <input type="text" id="llmPricingCurrency" maxlength="12" value="{{ llm_cfg.pricing.currency if llm_cfg.pricing else 'CNY' }}" required>
+              <span class="field-hint">仅用于页面和报告中的本地费用估算展示，不影响模型服务商实际扣费。</span>
+            </label>
+            <label>输入单价（每百万 token）
+              <input type="number" id="llmPriceInput" min="0" step="any" placeholder="留空不计算费用" value="{{ llm_cfg.pricing.input_per_million if llm_cfg.pricing and llm_cfg.pricing.input_per_million is not none else '' }}">
+              <span class="field-hint">自定义统一单价下的输入 token 单价（每百万 token）；官方价目模式下可不填，仅作兜底。</span>
+            </label>
+            <label>输出单价（每百万 token）
+              <input type="number" id="llmPriceOutput" min="0" step="any" placeholder="留空不计算费用" value="{{ llm_cfg.pricing.output_per_million if llm_cfg.pricing and llm_cfg.pricing.output_per_million is not none else '' }}">
+              <span class="field-hint">自定义统一单价下的输出 token 单价；与输入单价需同时填写或同时留空。</span>
+            </label>
+          </div>
+          <details class="advanced-sub">
+            <summary>查看内置 DeepSeek 官方价目与时段规则</summary>
+            <div class="table-wrap">
+              <table class="data-table compact">
+                <thead>
+                  <tr><th>模型</th><th>输入·缓存命中<br>空闲 / 高峰</th><th>输入·缓存未命中<br>空闲 / 高峰</th><th>输出<br>空闲 / 高峰</th></tr>
+                </thead>
+                <tbody>
+                  {% for model_name, p in official_prices.items() %}
+                  <tr>
+                    <td><span class="mono">{{ model_name }}</span></td>
+                    <td>{{ p.input_cache_hit.off_peak }} / {{ p.input_cache_hit.peak }} 元</td>
+                    <td>{{ p.input_cache_miss.off_peak }} / {{ p.input_cache_miss.peak }} 元</td>
+                    <td>{{ p.output.off_peak }} / {{ p.output.peak }} 元</td>
+                  </tr>
+                  {% endfor %}
+                </tbody>
+              </table>
+            </div>
+            <p class="micro-note">单位：元 / 百万 token。高峰时段：北京时间周一至周五（不含中国法定节假日）09:00–12:00、14:00–18:00；其余时段（含周末与法定节假日）为空闲时段，价格约为高峰的一半。确认方案时会显示当前时段预计、空闲时段预估与全未命中上限，并按实际调用返回的缓存命中 token 对账。</p>
+          </details>
+        </fieldset>
+        <div class="launch-actions">
+          <button class="btn btn-primary" type="submit" id="llmSubmit">保存模型与预算</button>
+          <span class="launch-note">输入与输出单价需同时填写或同时留空；留空时只统计 token。配置文件中按模型覆盖的单价会继续保留。</span>
+        </div>
+        <p class="form-error" id="llmError" role="alert" hidden></p>
+      </form>
+    </div>
+  </details>
+
+  <details class="card collapsible" id="webSupplement" open>
+    <summary class="collapsible-summary">
+      <div class="collapsible-title">
+        <span class="eyebrow">WEB SEARCH &amp; FETCH</span>
+        <h3>网页搜索与抓取补充配置</h3>
+      </div>
+      <span class="collapsible-meta">
+        <span class="tag {% if web_cfg.enabled %}tag-ok{% else %}tag-warn{% endif %}">{% if web_cfg.enabled %}已开启{% else %}默认关闭{% endif %}</span>
+        单任务查询上限 {{ web_cfg.max_queries_per_task }} 次 · 日预算 ¥{{ web_cfg.daily_budget_cny }}
+        <span class="chevron" aria-hidden="true">▾</span>
+      </span>
+    </summary>
+    <div class="collapsible-body">
+      <p class="micro-note form-note-top">通过 DeepSeek Search / Fetch 为所有分析模板提供第三方网页参考（价格、评价、规格、政策与行业背景），结果只写入报告的“第三方网页补充”区块，不写入平台语料、平台统计或证据门槛。服务地址 <span class="mono">{{ web_status.base_url }}</span>，鉴权使用 <span class="mono">{{ web_status.api_key_env }}</span>（{% if web_status.api_key_configured %}已配置{% else %}未配置{% endif %}），按成功请求计费（每 1000 次 5 元）。修改后保存到本机数据库并即时生效。</p>
+      <form id="webSupplementForm" class="settings-form" autocomplete="off">
+        <fieldset class="form-section">
+          <legend class="form-section-title">总开关与预算</legend>
+          <div class="settings-grid">
+            <label class="checkbox-inline llm-check">
+              <input type="checkbox" id="webEnabled" {% if web_cfg.enabled %}checked{% endif %}>
+              开启第三方网页搜索与抓取补充（总开关）
+            </label>
+            <label>单任务查询上限（次）
+              <input type="number" id="webMaxQueries" min="0" max="200" step="1" value="{{ web_cfg.max_queries_per_task }}" required>
+            </label>
+            <label>单任务抓取上限（次）
+              <input type="number" id="webMaxFetch" min="0" max="50" step="1" value="{{ web_cfg.max_fetch_per_task }}" required>
+            </label>
+            <label>日预算上限（元）
+              <input type="number" id="webDailyBudget" min="0" max="100000" step="any" value="{{ web_cfg.daily_budget_cny }}" required>
+            </label>
+            <label>单任务外部调用时长上限（秒）
+              <input type="number" id="webTaskBudget" min="5" max="300" step="any" value="{{ web_cfg.task_budget_s }}" required>
+            </label>
+            <label>每次搜索默认返回条数
+              <input type="number" id="webDefaultCount" min="1" max="20" step="1" value="{{ web_cfg.default_count }}" required>
+            </label>
+          </div>
+          <p class="micro-note">今日已累计估算费用约 ¥{{ '%.4f'|format(web_status.daily_spent_cny) }} / 日预算 ¥{{ web_cfg.daily_budget_cny }}；达到日预算或单任务上限后自动跳过后续外部检索，不影响原报告产出。</p>
+        </fieldset>
+        <fieldset class="form-section">
+          <legend class="form-section-title">来源过滤门槛</legend>
+          <div class="settings-grid">
+            <label>最低相关分数（0–3）
+              <input type="number" id="webMinRerank" min="0" max="3" step="0.01" value="{{ web_cfg.min_rerank_score }}" required>
+            </label>
+            <label>普通来源最低权威度（0–4）
+              <input type="number" id="webMinAuthority" min="0" max="4" step="1" value="{{ web_cfg.min_authority }}" required>
+            </label>
+            <label>官方与行业报告最低权威度（0–4）
+              <input type="number" id="webAuthAuthority" min="0" max="4" step="1" value="{{ web_cfg.authoritative_authority }}" required>
+            </label>
+          </div>
+          <p class="micro-note">行业报告、市场份额、政策与官方条款要求权威度达到“官方与行业报告最低权威度”；该门槛不得低于普通来源门槛。</p>
+        </fieldset>
+        <fieldset class="form-section">
+          <legend class="form-section-title">启用模板</legend>
+          <div class="settings-grid">
+            {% for row in web_template_rows %}
+            <label class="checkbox-inline llm-check">
+              <input type="checkbox" data-web-template="{{ row.template_id }}" {% if row.enabled %}checked{% endif %}>
+              {{ row.name }} <span class="muted">（最多 {{ row.entity_limit }} 个对象 / 每对象 {{ row.query_limit }} 次查询 / 抓取 {{ row.fetch_limit }} 次）</span>
+            </label>
+            {% endfor %}
+          </div>
+          <p class="micro-note">总开关关闭时所有模板都不会请求外部接口；监控模板在无新增主题且无负面上升主题时不会检索外部信号。推荐模板的第三方参考价会参与无原文价格条目的预算匹配，并标注“参考价”。</p>
+        </fieldset>
+        <div class="launch-actions">
+          <button class="btn btn-primary" type="submit" id="webSupplementSubmit">保存网页搜索配置</button>
+          <span class="launch-note">建议先在页面“模型 API Key”中配置 {{ web_status.api_key_env }}；未配置 Key 时开启总开关不会发起请求，分析报告照常生成。</span>
+        </div>
+        <p class="form-error" id="webSupplementError" role="alert" hidden></p>
+      </form>
+    </div>
+  </details>
+
+  <details class="card collapsible">
+    <summary class="collapsible-summary">
+      <div class="collapsible-title">
+        <span class="eyebrow">RUNTIME CONFIG</span>
+        <h3>运行配置概览</h3>
+      </div>
+      <span class="collapsible-meta">质量门槛、采集预算与保留策略 <span class="chevron" aria-hidden="true">▾</span></span>
+    </summary>
+    <div class="collapsible-body">
+      <p class="micro-note form-note-top">模型名、预算与单价可在上方直接编辑；服务地址、API Key 环境变量、样本质量门槛等仍来自 <span class="mono">config/config.yaml</span>（或 config.example.yaml）与环境变量。</p>
+      <div class="table-wrap">
+        <table class="data-table compact">
+          <tbody>
+            <tr><th>主模型</th><td><span class="mono">{{ llm_cfg.primary.model }}</span>（{{ llm_cfg.primary.base_url }}）</td></tr>
+            <tr><th>备用模型</th><td>{% if llm_cfg.fallback.enabled %}<span class="mono">{{ llm_cfg.fallback.model }}</span>{% else %}未启用{% endif %}</td></tr>
+            <tr><th>Token 预算</th><td>输入 {{ llm_cfg.input_token_budget }} · 输出 {{ llm_cfg.output_token_budget }} · 最大调用 {{ llm_cfg.max_calls }} 次 · 分块上限 {{ llm_cfg.max_extract_chunks }} 块（每块约 {{ llm_cfg.chunk_token_budget }} tokens）</td></tr>
+            <tr><th>各阶段最大输出</th><td>抽取 {{ llm_cfg.stage_max_tokens.extract }} · 聚类 {{ llm_cfg.stage_max_tokens.cluster }} · 报告 {{ llm_cfg.stage_max_tokens.report }} · 修复 {{ llm_cfg.stage_max_tokens.repair }}</td></tr>
+            <tr><th>模型单价（费用估算）</th><td>{% if pricing_configured and llm_cfg.pricing %}{{ pricing_currency }}/百万 token{% if llm_cfg.pricing.source == 'deepseek_official' %} · 内置 DeepSeek 官方价目（缓存命中/未命中 + 高峰/空闲）{% endif %}{% if llm_cfg.pricing.input_per_million is not none %} · 统一单价 输入 {{ llm_cfg.pricing.input_per_million }} / 输出 {{ llm_cfg.pricing.output_per_million }}{% endif %}{% if llm_cfg.pricing.models %} · 按模型覆盖 {{ llm_cfg.pricing.models.keys()|list|join('、') }}{% endif %}{% else %}未配置（仅统计 token，不计算费用）{% endif %}</td></tr>
+            <tr><th>网页搜索补充</th><td>{% if web_cfg.enabled %}已开启{% else %}已关闭{% endif %} · 单任务查询 {{ web_cfg.max_queries_per_task }} 次 · 抓取 {{ web_cfg.max_fetch_per_task }} 次 · 日预算 ¥{{ web_cfg.daily_budget_cny }} · 今日已用约 ¥{{ '%.4f'|format(web_status.daily_spent_cny) }}</td></tr>
+            <tr><th>样本质量门槛</th><td>最少 {{ quality_cfg.min_notes }} 篇笔记 · {{ quality_cfg.min_total_comments }} 条有效评论 · 质量分 ≥ {{ quality_cfg.min_quality_score }}</td></tr>
+            <tr><th>任务采集预算</th><td>单源 {{ resilience_cfg.source_deadline_s }}s · 任务总计 {{ resilience_cfg.task_deadline_s }}s（多平台按平台数放大）</td></tr>
+            <tr><th>提示词版本</th><td><span class="mono">{{ prompt_version }}</span></td></tr>
+            <tr><th>访问保护 / 提醒渠道</th><td>访问令牌{% if auth_enabled %}已启用{% else %}未启用{% endif %} · Webhook{% if notify_configured %}已配置{% else %}未配置{% endif %}</td></tr>
+            <tr><th>数据保留</th><td>匿名数据 {{ security_cfg.anonymized_retention_days }} 天 · 日志 {{ security_cfg.log_retention_days }} 天</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </details>
+</section>
+
+<section class="data-section anchor-section" id="backup">
+  <div class="section-head">
+    <div>
+      <span class="eyebrow">BACKUP &amp; PURGE</span>
+      <h2>备份、恢复与清理</h2>
+    </div>
+    <p class="section-note">下载快照或按保留天数清理终态任务</p>
+  </div>
+  <div class="data-grid">
+    <section class="card">
+      <div class="card-head">
+        <span class="eyebrow">BACKUP</span>
+        <h3>备份说明</h3>
+      </div>
+      <p>点击“下载数据库备份”会通过 SQLite 在线备份 API 生成一致性快照，包含任务、报告、笔记、评论、订阅规则、人工反馈与用量记录。报告 Markdown/JSON 文件位于 <span class="mono">reports/</span> 目录，可一并复制保存；也可以点击“导出报告归档 ZIP”，把全部报告的 Markdown / JSON / CSV / HTML 连同 <span class="mono">manifest.json</span>（关键词、提示词版本、痛点数与反馈统计）打包下载。</p>
+      <p class="micro-note">恢复方式：建议先停止服务，执行 <span class="mono">xhs-insight restore --file &lt;备份文件&gt;</span>（或 <span class="mono">python -m xhs_insight restore --file &lt;备份文件&gt;</span>）。命令会校验 SQLite 完整性与迁移版本、自动保存当前数据库回滚快照并补齐新迁移；也可手工替换 <span class="mono">{{ stats.db_path }}</span> 后重启。当前界面不提供在线覆盖恢复，避免误操作。</p>
+      <div class="toolbar-actions backup-actions">
+        <a class="btn btn-small" href="/data/backup">下载数据库备份</a>
+        <a class="btn btn-small" href="/data/export">导出报告归档</a>
+        <a class="btn btn-small btn-ghost" href="/data/feedback-export">导出反馈 CSV</a>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <span class="eyebrow">PURGE</span>
+        <h3>清理过期任务</h3>
+      </div>
+      <div class="purge-form">
+        <label>保留天数
+          <input type="number" id="purgeDays" value="{{ retention_days }}" min="0" max="3650">
+        </label>
+        <div class="toolbar-actions">
+          <button class="btn" type="button" id="purgePreview">预览清理</button>
+          <button class="btn btn-primary" type="button" id="purgeExecute">执行清理</button>
+        </div>
+      </div>
+      <p class="micro-note">只清理处于终态且最后更新时间早于保留期的任务，同时删除其报告文件、缓存引用与过期缓存项；订阅规则不会自动删除，但指向被清理任务的引用会被置空。</p>
+      <pre class="raw-md" id="purgeResult" hidden></pre>
+    </section>
+  </div>
+</section>
+
+<details class="card collapsible anchor-section" id="logs">
+  <summary class="collapsible-summary">
+    <div class="collapsible-title">
+      <span class="eyebrow">EVENT LOGS</span>
+      <h3>最近事件日志</h3>
+    </div>
+    <span class="collapsible-meta">来自 data/logs 的最近 {{ recent_logs|length }} 条结构化事件 <span class="chevron" aria-hidden="true">▾</span></span>
+  </summary>
+  <div class="collapsible-body">
+    {% if recent_logs %}
+    <div class="table-wrap logs-scroll">
+      <table class="data-table compact">
+        <thead><tr><th>时间</th><th>事件</th><th>详情</th></tr></thead>
+        <tbody>
+          {% for item in recent_logs %}
+          <tr>
+            <td class="mono small nowrap">{{ item.ts|dt }}</td>
+            <td><span class="tag">{{ item.event }}</span></td>
+            <td class="log-detail">{{ item.detail or '—' }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <p class="muted">还没有事件日志。</p>
+    {% endif %}
+  </div>
+</details>
+
+<section class="card anchor-section" id="compliance">
+  <div class="card-head">
+    <span class="eyebrow">ACCESS &amp; COMPLIANCE</span>
+    <h3>对外访问与合规提示</h3>
+  </div>
+  <p class="micro-note">本工具默认仅监听本机地址。若需要从其他设备访问，请在 <span class="mono">.env</span> 配置 <span class="mono">XHS_ACCESS_TOKEN</span> 后重启服务，页面与 API 将要求访问令牌（API 请求头 <span class="mono">Authorization: Bearer &lt;token&gt;</span>）。</p>
+  <p class="micro-note">采集仅面向公开内容，入库前已完成匿名化与脱敏；请遵守各平台条款与当地法律法规，控制采集频率，并定期使用本页清理功能删除过期数据。</p>
+</section>
+{% endblock %}

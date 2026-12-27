@@ -1,0 +1,163 @@
+{% extends "base.html" %}
+{% block title %}报告对比 · 洞察台 InsightDeck{% endblock %}
+{% block eyebrow %}REPORTS / 差异对比{% endblock %}
+{% block page_heading %}报告对比{% endblock %}
+
+{% block content %}
+<div class="page-intro">
+  <div>
+    <span class="kicker">REPORT DIFF</span>
+    <h2>看清新出现、消失和持续存在的变化。</h2>
+    <p>选择较早的一份作为基线，较新的一份作为当前，对比两份报告的痛点、机会分与频次变化。</p>
+  </div>
+  <a class="btn btn-ghost" href="/reports">← 返回报告中心</a>
+</div>
+
+{% if options|length >= 2 %}
+<section class="card">
+  <form class="compare-form" method="get" action="/compare">
+    <label>基线报告（较早）
+      <select name="left" id="compareLeft">
+        {% for item in options %}
+        <option value="{{ item.id }}" {% if item.id == left %}selected{% endif %}>{{ item.keyword }} · {{ item.report_created_display }} · {{ item.short_id }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <button class="btn btn-ghost compare-swap" type="button" id="compareSwap" title="交换基线与当前报告" aria-label="交换基线与当前报告">⇄</button>
+    <label>当前报告（较新）
+      <select name="right" id="compareRight">
+        {% for item in options %}
+        <option value="{{ item.id }}" {% if item.id == right %}selected{% endif %}>{{ item.keyword }} · {{ item.report_created_display }} · {{ item.short_id }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <button class="btn btn-primary" type="submit">开始对比</button>
+  </form>
+</section>
+{% else %}
+<section class="card empty-state">
+  <h4>至少需要两份报告才能对比</h4>
+  <p>先用同一个或不同关键词生成两份报告，再回到这里查看差异。</p>
+  <a class="btn btn-primary" href="/">去发起研究</a>
+</section>
+{% endif %}
+
+{% if error %}
+<section class="callout callout-warn"><div><strong>无法对比</strong><p>{{ error }}</p></div></section>
+{% endif %}
+
+{% if comparison %}
+{% if comparison.left.keyword != comparison.right.keyword %}
+<section class="callout callout-amber">
+  <div><strong>两份报告的关键词不同</strong><p>{{ comparison.left.keyword }} → {{ comparison.right.keyword }}，差异更多反映主题变化，不代表同一关键词的趋势。</p></div>
+</section>
+{% endif %}
+{% if comparison.left.prompt_version and comparison.right.prompt_version and comparison.left.prompt_version != comparison.right.prompt_version %}
+<section class="callout callout-amber">
+  <div><strong>两份报告的提示词版本不同</strong><p>基线 {{ comparison.left.prompt_version }} → 当前 {{ comparison.right.prompt_version }}，差异可能包含提示词调整带来的影响，请结合报告页的人工反馈判断。</p></div>
+</section>
+{% endif %}
+<p class="micro-note">提示词版本：基线 <span class="mono">{{ comparison.left.prompt_version or '—' }}</span> · 当前 <span class="mono">{{ comparison.right.prompt_version or '—' }}</span> · 可在报告页对痛点标记“有用 / 无用”辅助评估。</p>
+
+<section class="stat-grid">
+  <div class="stat-card">
+    <span class="stat-label">持续痛点</span>
+    <strong class="stat-value">{{ comparison.summary.persistent }}</strong>
+    <span class="stat-foot">上升 {{ comparison.summary.rising }} · 下降 {{ comparison.summary.falling }}</span>
+  </div>
+  <div class="stat-card stat-accent">
+    <span class="stat-label">新出现痛点</span>
+    <strong class="stat-value">+{{ comparison.summary.new }}</strong>
+    <span class="stat-foot">基线 {{ comparison.left.pain_points }} 条 → 当前 {{ comparison.right.pain_points }} 条</span>
+  </div>
+  <div class="stat-card">
+    <span class="stat-label">已消失痛点</span>
+    <strong class="stat-value">−{{ comparison.summary.removed }}</strong>
+    <span class="stat-foot">仅在基线报告中出现</span>
+  </div>
+  <div class="stat-card">
+    <span class="stat-label">对比</span>
+    <strong class="stat-value">{{ comparison.left.keyword }}</strong>
+    <span class="stat-foot">→ {{ comparison.right.keyword }}</span>
+  </div>
+</section>
+
+<section class="card">
+  <div class="card-head row-head">
+    <div><span class="eyebrow">PERSISTENT</span><h3>持续存在的痛点</h3></div>
+  </div>
+  {% if comparison.persistent %}
+  <div class="table-wrap">
+    <table class="data-table">
+      <thead>
+        <tr><th>当前痛点</th><th>机会分变化</th><th>频次变化</th><th>强度 / 解决缺口</th><th>相似度</th></tr>
+      </thead>
+      <tbody>
+        {% for item in comparison.persistent %}
+        <tr>
+          <td>
+            <strong>{{ item.title }}</strong>
+            {% if item.previous_title != item.title %}<div class="micro-note">上次：{{ item.previous_title }}</div>{% endif %}
+          </td>
+          <td>
+            {{ item.score_left }} → <strong>{{ item.score_right }}</strong>
+            <span class="tag {% if item.score_delta > 0 %}tag-ok{% elif item.score_delta < 0 %}tag-warn{% endif %}">
+              {% if item.score_delta > 0 %}+{% endif %}{{ item.score_delta }}
+            </span>
+          </td>
+          <td>{{ item.frequency_left }} → {{ item.frequency_right }}（{% if item.frequency_delta > 0 %}+{% endif %}{{ item.frequency_delta }}）</td>
+          <td>{{ item.intensity_left }}→{{ item.intensity_right }} / {{ item.solution_gap_left }}→{{ item.solution_gap_right }}</td>
+          <td>{{ item.similarity }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="muted">两份报告没有匹配到同一痛点，可能是关键词不同或抽取主题变化较大。</p>
+  {% endif %}
+</section>
+
+<section class="dash-grid">
+  <div class="card">
+    <div class="card-head"><div><span class="eyebrow">NEW</span><h3>新出现的痛点</h3></div></div>
+    {% if comparison.new %}
+    <div class="table-wrap">
+      <table class="data-table compact">
+        <thead><tr><th>痛点</th><th>机会分</th><th>频次</th></tr></thead>
+        <tbody>
+          {% for item in comparison.new %}
+          <tr><td><strong>{{ item.title }}</strong><div class="micro-note">{{ item.description }}</div></td><td>{{ item.opportunity_score }}</td><td>{{ item.frequency }}</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <p class="muted">没有新增痛点。</p>
+    {% endif %}
+  </div>
+  <div class="card">
+    <div class="card-head"><div><span class="eyebrow">REMOVED</span><h3>消失的痛点</h3></div></div>
+    {% if comparison.removed %}
+    <div class="table-wrap">
+      <table class="data-table compact">
+        <thead><tr><th>痛点</th><th>机会分</th><th>频次</th></tr></thead>
+        <tbody>
+          {% for item in comparison.removed %}
+          <tr><td><strong>{{ item.title }}</strong><div class="micro-note">{{ item.description }}</div></td><td>{{ item.opportunity_score }}</td><td>{{ item.frequency }}</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <p class="muted">没有消失的痛点。</p>
+    {% endif %}
+  </div>
+</section>
+
+<div class="toolbar-actions no-print">
+  <a class="btn" href="/reports/{{ comparison.left.task_id }}">查看基线报告</a>
+  <a class="btn btn-primary" href="/reports/{{ comparison.right.task_id }}">查看当前报告</a>
+</div>
+{% endif %}
+{% endblock %}

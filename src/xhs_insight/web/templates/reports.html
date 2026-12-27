@@ -1,0 +1,108 @@
+{% extends "base.html" %}
+{% block title %}报告中心 · 洞察台 InsightDeck{% endblock %}
+{% block eyebrow %}REPORTS / 历史报告{% endblock %}
+{% block page_heading %}报告中心{% endblock %}
+
+{% block content %}
+<div class="page-intro">
+  <div>
+    <span class="kicker">REPORT LIBRARY</span>
+    <h2>把每一次研究放在一起看。</h2>
+    <p>这里汇总所有已生成的研究报告，可以查看原文、对比同一关键词的前后变化，或重新运行一次研究。</p>
+  </div>
+  <div class="toolbar-actions">
+    <a class="btn" href="/compare">报告对比</a>
+    <a class="btn" href="/trends">趋势监控</a>
+    <a class="btn btn-primary" href="/">新建研究 <span aria-hidden="true">→</span></a>
+  </div>
+</div>
+
+{% if report_tasks or query or active_filter != 'all' or selected_template %}
+<div class="filter-bar">
+  <nav class="filter-tabs" aria-label="报告状态筛选">
+    {% for key, label, count in report_filters %}
+    <a class="filter-tab {% if active_filter == key %}is-active{% endif %}"
+       href="/reports?status={{ key }}{% if query %}&q={{ query|urlencode }}{% endif %}{% if selected_template %}&template_id={{ selected_template|urlencode }}{% endif %}">
+      {{ label }}<span class="tab-count">{{ count }}</span>
+    </a>
+    {% endfor %}
+  </nav>
+  <form class="search-form" method="get" action="/reports">
+    <input type="hidden" name="status" value="{{ active_filter }}">
+    <label class="sr-only" for="reportTemplateFilter">按模板筛选</label>
+    <select id="reportTemplateFilter" name="template_id" aria-label="按模板筛选">
+      {% for opt in template_filter_options %}
+      <option value="{{ opt.id }}"{% if opt.id == selected_template %} selected{% endif %}>{{ opt.label }}</option>
+      {% endfor %}
+    </select>
+    <label class="sr-only" for="reportSearch">按关键词筛选</label>
+    <input id="reportSearch" type="search" name="q" value="{{ query }}" placeholder="按关键词筛选报告…">
+    <button type="submit" class="btn btn-ghost btn-small">筛选</button>
+    {% if query or selected_template %}<a class="btn btn-ghost btn-small" href="/reports?status={{ active_filter }}">清空</a>{% endif %}
+  </form>
+</div>
+{% endif %}
+
+{% if report_tasks %}
+<div class="card">
+  <div class="table-wrap">
+    <table class="data-table report-table">
+      <thead>
+        <tr>
+          <th>关键词</th>
+          <th>报告状态</th>
+          <th>样本</th>
+          <th>质量分</th>
+          <th>报告时间</th>
+          <th>操作</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for task in report_tasks %}
+        <tr>
+          <td>
+            <a class="table-title-link" href="/reports/{{ task.id }}">{{ task.keyword }}</a>
+            <div class="micro-note mono">{{ task.short_id }}</div>
+            <div class="report-row-tags">
+              <span class="tag" data-report-template="{{ task.report_template_id }}">{{ task.report_template_name }} v{{ task.report_template_version }}</span>
+              <a class="text-link micro-note" href="/tasks/{{ task.id }}">关联任务</a>
+            </div>
+          </td>
+          <td>
+            <span class="status-pill tone-{% if task.report_status == 'complete' %}ok{% else %}amber{% endif %}">
+              <span class="dot"></span>{% if task.report_status == 'complete' %}完整报告{% else %}兜底报告{% endif %}
+            </span>
+            {% if task.degraded %}<span class="tag tag-warn">降级</span>{% endif %}
+          </td>
+          <td>{{ task.notes_count }} 笔记 · {{ task.comments_count }} 评论</td>
+          <td>
+            {% if task.quality_score is not none %}
+            <span class="quality-chip">{{ task.quality_score }}</span>
+            {% else %}<span class="muted">—</span>{% endif %}
+          </td>
+          <td class="nowrap">{{ task.report_created_display }}</td>
+          <td>
+            <div class="row-actions">
+              <a class="btn btn-small btn-primary" href="/reports/{{ task.id }}">阅读</a>
+              {% if task.previous_task_id %}
+              <a class="btn btn-small" href="/compare?left={{ task.previous_task_id }}&right={{ task.id }}">对比上次</a>
+              {% endif %}
+              <a class="btn btn-small btn-ghost" href="/tasks/{{ task.id }}">关联任务</a>
+              <a class="btn btn-small btn-ghost" href="/reports/{{ task.id }}/download/package" title="下载包含 Markdown / JSON / CSV / HTML 的打包 ZIP">ZIP</a>
+            </div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% else %}
+<div class="card empty-state empty-large">
+  <span class="empty-mark" aria-hidden="true">∅</span>
+  <h4>{% if query or active_filter != 'all' or selected_template %}当前筛选条件下没有报告{% else %}还没有生成报告{% endif %}</h4>
+  <p>{% if query or active_filter != 'all' or selected_template %}换一个关键词、报告状态或模板，或者{% endif %}先在概览页发起一次关键词研究，完成后报告会出现在这里。</p>
+  <a class="btn btn-primary" href="/">去发起研究</a>
+</div>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>访问验证 · 洞察台 InsightDeck</title>
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/app.css?v=5">
+</head>
+<body>
+  <main class="login-shell">
+    <section class="card login-card">
+      <span class="kicker">ACCESS TOKEN</span>
+      <h1>洞察台 InsightDeck 访问验证</h1>
+      {% if auth_enabled %}
+      <p class="muted">该实例已启用访问令牌保护。输入 <span class="mono">.env</span> 中 <span class="mono">XHS_ACCESS_TOKEN</span> 的值继续。</p>
+      <form method="post" action="/login" class="login-form" autocomplete="off">
+        <input type="hidden" name="next" value="{{ next_url }}">
+        <label>
+          访问令牌
+          <input type="password" name="token" required autofocus placeholder="请输入访问令牌">
+        </label>
+        {% if error %}<p class="form-error" role="alert">{{ error }}</p>{% endif %}
+        <div class="launch-actions">
+          <button class="btn btn-primary" type="submit">进入研究台</button>
+          <a class="btn btn-ghost" href="/healthz">服务状态</a>
+        </div>
+      </form>
+      {% else %}
+      <p class="muted">当前未启用访问令牌保护。如需从其他设备访问，请在 <span class="mono">.env</span> 中配置 <span class="mono">XHS_ACCESS_TOKEN</span> 后重启服务。</p>
+      <div class="launch-actions">
+        <a class="btn btn-primary" href="/">进入研究台</a>
+      </div>
+      {% endif %}
+    </section>
+  </main>
+</body>
+</html>

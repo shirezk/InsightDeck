@@ -1,0 +1,139 @@
+{% extends "base.html" %}
+{% block title %}趋势监控 · 洞察台 InsightDeck{% endblock %}
+{% block eyebrow %}TRENDS / 多期报告变化{% endblock %}
+{% block page_heading %}趋势监控{% endblock %}
+
+{% block content %}
+<div class="page-intro">
+  <div>
+    <span class="kicker">TREND MONITOR</span>
+    <h2>看同一关键词的痛点如何随时间变化。</h2>
+    <p>按关键词把多份历史报告按时间正序串联，逐期对比新增、消失、持续与升降变化，帮助判断哪些抱怨是长期问题、哪些只是短期热点。</p>
+  </div>
+  <div class="toolbar-actions">
+    <a class="btn" href="/reports">报告中心</a>
+    <a class="btn" href="/compare">两两对比</a>
+  </div>
+</div>
+
+{% if keywords %}
+<section class="card">
+  <form class="compare-form" method="get" action="/trends">
+    <label>选择关键词
+      <select name="keyword">
+        {% for item in keywords %}
+        <option value="{{ item.keyword }}" {% if item.keyword == selected_keyword %}selected{% endif %}>
+          {{ item.keyword }} · {{ item.reports }} 份报告 · 最近 {{ item.latest_report_created_at|dt }}
+        </option>
+        {% endfor %}
+      </select>
+    </label>
+    <button class="btn btn-primary" type="submit">查看趋势</button>
+  </form>
+</section>
+{% else %}
+<section class="card empty-state empty-large">
+  <span class="empty-mark" aria-hidden="true">∅</span>
+  <h4>还没有可用于趋势分析的报告</h4>
+  <p>先用同一个关键词生成至少两份报告，再回到这里观察痛点的持续与变化。</p>
+  <a class="btn btn-primary" href="/">去发起研究</a>
+</section>
+{% endif %}
+
+{% if selected_keyword and series.points %}
+{% set latest = series.points[-1] %}
+<section class="stat-grid">
+  <div class="stat-card">
+    <span class="stat-label">历史报告</span>
+    <strong class="stat-value">{{ series.report_count }}</strong>
+    <span class="stat-foot">关键词「{{ selected_keyword }}」</span>
+  </div>
+  <div class="stat-card stat-accent">
+    <span class="stat-label">最新一期痛点</span>
+    <strong class="stat-value">{{ latest.pain_points }}</strong>
+    <span class="stat-foot">{{ latest.report_created_at|dt }}</span>
+  </div>
+  <div class="stat-card">
+    <span class="stat-label">最新一期新出现</span>
+    <strong class="stat-value">+{{ latest.new }}</strong>
+    <span class="stat-foot">持续 {{ latest.persistent }} 个 · 上升 {{ latest.rising }} 个</span>
+  </div>
+  <div class="stat-card">
+    <span class="stat-label">最新一期消失</span>
+    <strong class="stat-value">−{{ latest.removed }}</strong>
+    <span class="stat-foot">下降 {{ latest.falling }} 个</span>
+  </div>
+</section>
+
+<section class="card">
+  <div class="card-head row-head">
+    <div>
+      <span class="eyebrow">TIMELINE</span>
+      <h3>「{{ selected_keyword }}」报告时间线</h3>
+    </div>
+    <span class="micro-note">首次报告没有上一期，只统计痛点数量</span>
+  </div>
+  <div class="table-wrap">
+    <table class="data-table compact">
+      <thead>
+        <tr>
+          <th>报告时间</th>
+          <th>报告</th>
+          <th>痛点数</th>
+          <th>新出现</th>
+          <th>消失</th>
+          <th>持续</th>
+          <th>上升 / 下降</th>
+          <th>操作</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for point in series.points|reverse %}
+        <tr>
+          <td class="nowrap">{{ point.report_created_at|dt }}</td>
+          <td class="nowrap">
+            <span class="mono small">{{ point.short_id }}</span>
+            {% if point.report_status == 'complete' %}
+            <span class="tag tag-ok">完整</span>
+            {% else %}
+            <span class="tag tag-warn">兜底</span>
+            {% endif %}
+          </td>
+          <td><strong>{{ point.pain_points }}</strong></td>
+          {% if point.previous_task_id %}
+          <td class="cell-note">
+            <span class="tag {% if point.new > 0 %}tag-ok{% endif %}">+{{ point.new }}</span>
+            {% if point.new_titles %}<div class="micro-note">{{ point.new_titles|join('、') }}</div>{% endif %}
+          </td>
+          <td class="cell-note">
+            <span class="tag {% if point.removed > 0 %}tag-warn{% endif %}">−{{ point.removed }}</span>
+            {% if point.removed_titles %}<div class="micro-note">{{ point.removed_titles|join('、') }}</div>{% endif %}
+          </td>
+          <td>{{ point.persistent }}</td>
+          <td class="nowrap">{{ point.rising }} / {{ point.falling }}</td>
+          <td>
+            <div class="toolbar-actions nowrap-actions">
+              <a class="btn btn-small" href="/reports/{{ point.task_id }}">阅读</a>
+              <a class="btn btn-small btn-ghost" href="/compare?left={{ point.previous_task_id }}&right={{ point.task_id }}">对比上期</a>
+            </div>
+          </td>
+          {% else %}
+          <td class="muted">—</td>
+          <td class="muted">—</td>
+          <td class="muted">—</td>
+          <td class="muted">—</td>
+          <td><a class="btn btn-small" href="/reports/{{ point.task_id }}">阅读</a></td>
+          {% endif %}
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% elif selected_keyword %}
+<section class="card empty-state">
+  <h4>「{{ selected_keyword }}」暂无可用报告</h4>
+  <p>该关键词的报告可能已被清理。</p>
+</section>
+{% endif %}
+{% endblock %}

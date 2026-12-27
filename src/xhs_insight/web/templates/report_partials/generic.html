@@ -1,0 +1,257 @@
+{% set metrics = view.metrics or {} %}
+{% for section in view.sections %}
+<div class="report-section-head">
+  <span class="section-num">{{ "%02d"|format(loop.index) }}</span>
+  <h3>{{ section.get('title') or section.get('key') or '内容' }}</h3>
+</div>
+{% set items = section.get('items') or [] %}
+{% set skey = section.get('key') %}
+{% if items %}
+  {% for item in items %}
+  {% set p = item.get('payload') if item.get('payload') is mapping else {} %}
+  <article class="report-pain" id="finding-{{ item.get('item_key') }}">
+    <div class="report-pain-head">
+      <h4>{{ item.get('title') }}</h4>
+      {% include "report_partials/_finding_controls.html" %}
+    </div>
+    {% if item.get('summary') %}<p class="report-pain-desc">{{ item.get('summary') }}</p>{% endif %}
+    {% set item_tags = item.get('tags') or [] %}
+    <div class="report-tags">
+      {% if item.get('category') %}<span class="tag">{{ item.get('category') }}</span>{% endif %}
+      {% if p.get('tier_label') %}<span class="tag{% if p.get('observation') %} tag-warn{% else %} tag-ok{% endif %}">{{ p.get('tier_label') }}</span>{% endif %}
+      {% for tag in item_tags %}
+      {% if tag != p.get('tier_label') %}<span class="tag">{{ tag }}</span>{% endif %}
+      {% endfor %}
+      {% if item.get('frequency') %}<span class="tag">独立证据 {{ item.get('frequency') }} 条</span>{% endif %}
+    </div>
+    <dl class="report-kv">
+      {% if p.get('is_shopping_tip') and p.get('category') %}<div><dt>提醒类型</dt><dd>{{ p.get('category') }}</dd></div>{% endif %}
+      {% if p.get('is_recommendation') %}
+      {% if p.get('group_label') %}<div><dt>分组</dt><dd>{{ p.get('group_label') }}</dd></div>{% endif %}
+      {% if p.get('suitable_for') %}<div><dt>适合对象</dt><dd>{{ (p.get('suitable_for') or [])|join('、') }}</dd></div>{% endif %}
+      {% set rec_occasion = p.get('occasion') or (p.get('occasions') or [])|join('、') %}
+      {% if rec_occasion %}<div><dt>适用场景</dt><dd>{{ rec_occasion }}</dd></div>{% endif %}
+      {% if p.get('price_text') %}
+      <div><dt>原文价格</dt><dd>{{ p.get('price_text') }}{% if p.get('price_texts') and (p.get('price_texts')|reject('equalto', p.get('price_text'))|list) %}（其他原文价格：{{ (p.get('price_texts') or [])|reject('equalto', p.get('price_text'))|join('、') }}）{% endif %}</dd></div>
+      {% elif p.get('budget_band_label') %}
+      <div><dt>原文价格</dt><dd>未标注</dd></div>
+      {% endif %}
+      {% if p.get('budget_band_label') %}<div><dt>预算档位</dt><dd>{{ p.get('budget_band_label') }}</dd></div>{% endif %}
+      {% if p.get('budget_match') and p.get('budget_match') != 'not_specified' %}<div><dt>预算匹配</dt><dd>{{ p.get('budget_match_label') }}</dd></div>{% endif %}
+      {% if p.get('highlights') %}
+      <div><dt>推荐亮点</dt><dd><ul>{% for highlight in p.get('highlights') %}<li>{{ highlight }}</li>{% endfor %}</ul></dd></div>
+      {% endif %}
+      {% if p.get('score_components') %}
+      <div><dt>评分构成</dt><dd>{% for key, value in (p.get('score_components') or {}).items() %}<span class="tag">{{ key }} {{ value }}</span>{% endfor %}</dd></div>
+      {% endif %}
+      {% endif %}
+      {% if p.get('dimension') %}<div><dt>口碑维度</dt><dd>{{ p.get('dimension') }}</dd></div>{% endif %}
+      {% if p.get('topic') and p.get('topic') != p.get('dimension') %}<div><dt>主题</dt><dd>{{ p.get('topic') }}</dd></div>{% endif %}
+      {% if p.get('tendency_label') %}<div><dt>倾向</dt><dd>{{ p.get('tendency_label') }}</dd></div>{% endif %}
+      {% if p.get('positive_count') is not none and p.get('negative_count') is not none %}
+      <div>
+        <dt>正负证据</dt>
+        <dd>正向 {{ p.get('positive_count', 0) }} 条 · 负向 {{ p.get('negative_count', 0) }} 条{% if p.get('positive_ratio') is not none %}（正向占比 {{ ((p.get('positive_ratio') or 0) * 100) | round(0) | int }}%）{% endif %}</dd>
+      </div>
+      {% endif %}
+      {% if p.get('objects') %}<div><dt>涉及对象</dt><dd>{{ (p.get('objects') or [])|join('、') }}</dd></div>{% endif %}
+      {% if p.get('question_type_label') %}<div><dt>问题类型</dt><dd>{{ p.get('question_type_label') }}</dd></div>{% endif %}
+      {% if p.get('intent') %}<div><dt>问题意图</dt><dd>{{ p.get('intent') }}</dd></div>{% endif %}
+      {% if p.get('question_variants') %}
+      <div><dt>常见问法</dt><dd>{% for q in p.get('question_variants') %}<span class="tag">{{ q }}</span>{% endfor %}</dd></div>
+      {% endif %}
+      {% if p.get('answer_points') %}
+      <div><dt>回答要点</dt><dd><ul>{% for point in p.get('answer_points') %}<li>{{ point }}</li>{% endfor %}</ul></dd></div>
+      {% endif %}
+      {% if p.get('cautions') %}
+      <div><dt>{{ '避坑提醒' if p.get('is_recommendation') else '注意事项' }}</dt><dd><ul>{% for caution in p.get('cautions') %}<li>{{ caution }}</li>{% endfor %}</ul></dd></div>
+      {% endif %}
+      {% if p.get('representative_quote') %}<div><dt>代表原文</dt><dd>{{ p.get('representative_quote') }}</dd></div>{% endif %}
+      {% if p.get('related_personas') %}<div><dt>关联人群</dt><dd>{{ (p.get('related_personas') or [])|join('、') }}</dd></div>{% endif %}
+      {% if p.get('related_scenarios') %}<div><dt>关联场景</dt><dd>{{ (p.get('related_scenarios') or [])|join('、') }}</dd></div>{% endif %}
+      {% if p.get('details') %}<div><dt>样本描述</dt><dd>{{ (p.get('details') or [])|join('；') }}</dd></div>{% elif p.get('detail') %}<div><dt>样本描述</dt><dd>{{ p.get('detail') }}</dd></div>{% endif %}
+      {% if p.get('top_dimensions') %}
+      <div>
+        <dt>平台主要主题</dt>
+        <dd>{% for entry in p.get('top_dimensions') %}<span class="tag">{{ entry.get('dimension') if entry is mapping else entry }}{% if entry is mapping and entry.get('count') %} {{ entry.get('count') }}{% endif %}</span>{% endfor %}</dd>
+      </div>
+      {% endif %}
+      {% if p.get('platform_distribution') %}
+      <div>
+        <dt>平台分布</dt>
+        <dd>{% for plat, count in (p.get('platform_distribution') or {}).items() %}<span class="tag">{{ platform_label(plat) }} {{ count }}</span>{% else %}<span class="muted">—</span>{% endfor %}</dd>
+      </div>
+      {% endif %}
+      {% if p.get('angle') %}<div><dt>选题角度</dt><dd>{{ p.get('angle') }}</dd></div>{% endif %}
+      {% if p.get('title_pattern_label') or p.get('title_pattern') %}<div><dt>标题模式</dt><dd>{{ p.get('title_pattern_label') or p.get('title_pattern') }}</dd></div>{% endif %}
+      {% if p.get('title_examples') %}<div><dt>短标题样例</dt><dd>{% for example in p.get('title_examples') %}<span class="tag">{{ example }}</span>{% endfor %}</dd></div>{% endif %}
+      {% if p.get('structure') is mapping %}
+      <div>
+        <dt>内容结构</dt>
+        <dd>
+          <span class="tag">开头：{{ p.get('structure', {}).get('opening') or '未标注' }}</span>
+          {% if p.get('structure', {}).get('comparison_object') %}<span class="tag">对比对象：{{ p.get('structure', {}).get('comparison_object') }}</span>{% endif %}
+          {% if p.get('structure', {}).get('verification') %}<span class="tag">验证方式：{{ p.get('structure', {}).get('verification') }}</span>{% endif %}
+          {% if p.get('structure', {}).get('conclusion') %}<span class="tag">结论类型：{{ p.get('structure', {}).get('conclusion') }}</span>{% endif %}
+        </dd>
+      </div>
+      {% endif %}
+      {% if p.get('interaction_note') %}<div><dt>同平台互动备注</dt><dd>{{ p.get('interaction_note') }}</dd></div>{% endif %}
+      {% if p.get('interaction_summary') and p.get('interaction_summary') != p.get('interaction_note') %}<div><dt>同平台互动备注</dt><dd>{{ p.get('interaction_summary') }}</dd></div>{% endif %}
+      {% if p.get('interaction_by_platform') is mapping %}
+      <div>
+        <dt>同平台互动（不跨平台相加）</dt>
+        <dd>
+          {% for plat, info in (p.get('interaction_by_platform') or {}).items() %}
+          <span class="tag">{{ platform_label(plat) }}：{% if info is mapping %}笔记 {{ info.get('note_count', 0) }} 篇{% if info.get('avg_liked') is not none %} · 均赞 {{ info.get('avg_liked') }} · 均藏 {{ info.get('avg_collected') }} · 均评 {{ info.get('avg_commented') }}{% endif %}{% if info.get('avg_comment_likes') is not none %} · 评论均赞 {{ info.get('avg_comment_likes') }}{% endif %}{% else %}{{ info }}{% endif %}</span>
+          {% endfor %}
+        </dd>
+      </div>
+      {% endif %}
+      {% if p.get('note_count') is not none or p.get('comment_count') is not none %}
+      <div><dt>平台样本</dt><dd>笔记 {{ p.get('note_count', 0) }} 篇 · 评论 {{ p.get('comment_count', 0) }} 条{% if p.get('missing_transcript_count') %} · 缺字幕 {{ p.get('missing_transcript_count') }} 篇{% endif %}</dd></div>
+      {% endif %}
+      {% if p.get('top_title_patterns') %}<div><dt>平台常见标题模式</dt><dd>{% for pattern in p.get('top_title_patterns') %}<span class="tag">{{ pattern }}</span>{% endfor %}</dd></div>{% endif %}
+      {% if p.get('top_angles') %}<div><dt>平台高频选题</dt><dd>{% for angle in p.get('top_angles') %}<span class="tag">{{ angle }}</span>{% endfor %}</dd></div>{% endif %}
+      {% if p.get('common_expression') %}<div><dt>平台常见表达</dt><dd>{{ p.get('common_expression') }}</dd></div>{% endif %}
+      {% if p.get('top_notes') %}<div><dt>平台内互动排序</dt><dd>{% for note_item in p.get('top_notes') %}<span class="tag">{{ note_item.get('note_id') }} · 第 {{ note_item.get('rank') }} 名 · 赞 {{ note_item.get('liked', 0) }}</span>{% endfor %}</dd></div>{% endif %}
+      {% if p.get('need_type_label') %}<div><dt>需求类型</dt><dd>{{ p.get('need_type_label') }}</dd></div>{% endif %}
+      {% if p.get('priority_label') %}<div><dt>需求优先级</dt><dd>{{ p.get('priority_label') }}（{{ p.get('priority_score', '—') }} 分）</dd></div>{% endif %}
+      {% if p.get('willingness_label') %}<div><dt>意愿强度</dt><dd>{{ p.get('willingness_label') }}{% if not p.get('willingness_explicit') %}（原文未显式表达）{% endif %}</dd></div>{% endif %}
+      {% if p.get('urgency_label') %}<div><dt>紧急程度</dt><dd>{{ p.get('urgency_label') }}</dd></div>{% endif %}
+      {% if p.get('scenarios') %}<div><dt>关联场景</dt><dd>{{ (p.get('scenarios') or [])|join('、') }}</dd></div>{% endif %}
+      {% if p.get('personas') %}<div><dt>目标人群</dt><dd>{{ (p.get('personas') or [])|join('、') }}</dd></div>{% endif %}
+      {% if p.get('current_alternatives') %}<div><dt>现有替代</dt><dd>{{ (p.get('current_alternatives') or [])|join('、') }}</dd></div>{% endif %}
+      {% if p.get('complaint_points') %}<div><dt>不满点</dt><dd>{{ (p.get('complaint_points') or [])|join('；') }}</dd></div>{% endif %}
+      {% if p.get('brand') %}<div><dt>品牌</dt><dd>{{ p.get('brand') }}{% if p.get('aliases') %}（别名：{{ (p.get('aliases') or [])|join('、') }}）{% endif %}</dd></div>{% endif %}
+      {% if p.get('mention_count') is not none and p.get('brand') %}<div><dt>提及样本</dt><dd>{{ p.get('mention_count') }} 条独立样本{% if p.get('share_of_brand_mentions') is not none %} · 占样本内品牌提及 {{ ((p.get('share_of_brand_mentions') or 0) * 100) | round(0) | int }}%{% endif %}</dd></div>{% endif %}
+      {% if p.get('price_band_label') %}<div><dt>价位带</dt><dd>{{ p.get('price_band_label') }}{% if p.get('price_min') is not none and p.get('price_max') is not none %}（原文价格范围 {{ p.get('price_min') }}–{{ p.get('price_max') }} 元）{% endif %}</dd></div>{% endif %}
+      {% if p.get('price_expressions') %}
+      <div><dt>原文价格表达</dt><dd>{% for expr in p.get('price_expressions') %}<span class="tag">{{ expr.get('text') if expr is mapping else expr }}{% if expr is mapping and expr.get('count') %} ×{{ expr.get('count') }}{% endif %}</span>{% endfor %}</dd></div>
+      {% endif %}
+      {% if p.get('selling_point') %}<div><dt>卖点</dt><dd>{{ p.get('selling_point') }}{% if p.get('brands') %}（涉及品牌：{{ (p.get('brands') or [])|join('、') }}）{% endif %}</dd></div>{% endif %}
+      {% if p.get('pair_label') %}<div><dt>对比组合</dt><dd>{{ p.get('pair_label') }} · 共现 {{ p.get('cooccurrence_count', 0) }} 条独立样本</dd></div>{% endif %}
+      {% if p.get('market_share_disclaimer') %}<div><dt>口径声明</dt><dd>{{ p.get('market_share_disclaimer') }}</dd></div>{% endif %}
+      {% if p.get('price_source') == 'original_text_only' %}<div><dt>价格口径</dt><dd>仅展示原文价格表达并按区间分档，不推算官方价格</dd></div>{% endif %}
+      {% if p.get('change_label') %}<div><dt>变化类型</dt><dd>{{ p.get('change_label') }}</dd></div>{% endif %}
+      {% if p.get('is_overview') %}
+      <div><dt>样本对比</dt><dd>本期有效样本 {{ p.get('current_samples', p.get('samples', 0)) }} 条 · 上期 {{ p.get('previous_samples', 0) }} 条</dd></div>
+      <div><dt>主题统计</dt><dd>本期 {{ p.get('current_topic_count', 0) }} 个 · 新增 {{ p.get('new_topic_count', 0) }} · 消失 {{ p.get('disappeared_topic_count', 0) }} · 上升 {{ p.get('rising_topic_count', 0) }} · 下降 {{ p.get('falling_topic_count', 0) }} · 负面上升 {{ p.get('rising_negative_count', 0) }} · 平台变化 {{ p.get('platform_change_count', 0) }}</dd></div>
+      {% if p.get('missing_platform_labels') %}<div><dt>缺失平台</dt><dd>{{ (p.get('missing_platform_labels') or [])|join('、') }}</dd></div>{% endif %}
+      {% if p.get('disappeared_topics') %}<div><dt>消失主题</dt><dd>{{ (p.get('disappeared_topics') or [])|join('、') }}</dd></div>{% endif %}
+      {% endif %}
+      {% if p.get('current_count') is not none or p.get('previous_count') is not none %}
+      <div><dt>频次变化</dt><dd>上期 {{ p.get('previous_count', 0) }} 条 → 本期 {{ p.get('current_count', 0) }} 条{% if p.get('delta') is not none %}（Δ{{ '%+d'|format(p.get('delta')|int) }}）{% endif %}{% if p.get('change_rate') is not none %}，变化率 {{ ((p.get('change_rate') or 0) * 100) | round(1) }}%{% endif %}</dd></div>
+      {% endif %}
+      {% if p.get('negative_count') is not none and p.get('previous_negative_count') is not none %}
+      <div><dt>负面样本</dt><dd>上期 {{ p.get('previous_negative_count', 0) }} 条 → 本期 {{ p.get('negative_count', 0) }} 条</dd></div>
+      {% endif %}
+      {% if p.get('current_sample_count') is not none or p.get('previous_sample_count') is not none %}
+      <div><dt>平台有效样本</dt><dd>上期 {{ p.get('previous_sample_count', 0) }} 条 → 本期 {{ p.get('current_sample_count', 0) }} 条</dd></div>
+      {% endif %}
+      {% if p.get('comparable') is sameas false %}<div><dt>可比性</dt><dd>缺少上期成功快照或两期样本未达门槛，不输出涨跌结论</dd></div>{% endif %}
+    </dl>
+    {% if p.get('positive_evidence') or p.get('negative_evidence') %}
+    <div class="controversy-sides">
+      {% if p.get('positive_evidence') %}
+      <div class="controversy-side">
+        <h5>正向证据（{{ (p.get('positive_evidence') or [])|length }} 条）</h5>
+        {% for ev in p.get('positive_evidence') %}
+        <blockquote>
+          <p>{{ ev.get('quote') }}</p>
+          <cite>{{ platform_label(ev.get('platform')) }} · {{ '评论' if ev.get('type') == 'comment' else '笔记' }} · {{ ev.get('id') }}</cite>
+        </blockquote>
+        {% endfor %}
+      </div>
+      {% endif %}
+      {% if p.get('negative_evidence') %}
+      <div class="controversy-side">
+        <h5>负向证据（{{ (p.get('negative_evidence') or [])|length }} 条）</h5>
+        {% for ev in p.get('negative_evidence') %}
+        <blockquote>
+          <p>{{ ev.get('quote') }}</p>
+          <cite>{{ platform_label(ev.get('platform')) }} · {{ '评论' if ev.get('type') == 'comment' else '笔记' }} · {{ ev.get('id') }}</cite>
+        </blockquote>
+        {% endfor %}
+      </div>
+      {% endif %}
+    </div>
+    {% endif %}
+  </article>
+  {% endfor %}
+{% else %}
+  {% if skey == 'positive_topics' and metrics.get('no_positive_samples') %}
+  <p class="muted">当前样本未发现正向口碑主题；样本未覆盖的评价需另行核实。</p>
+  {% elif skey == 'negative_topics' and metrics.get('no_negative_samples') %}
+  <p class="muted">当前样本未发现负向口碑主题；样本未覆盖的反馈需另行核实。</p>
+  {% elif skey == 'controversies' %}
+  <p class="muted">当前样本未出现同一主题正负独立样本并存的争议点。</p>
+  {% elif skey == 'platforms' %}
+  <p class="muted">本次未获得可展示的平台分布证据。</p>
+  {% elif skey == 'pre_purchase' %}
+  <p class="muted">当前样本未发现购前问题。</p>
+  {% elif skey == 'usage' %}
+  <p class="muted">当前样本未发现使用问题。</p>
+  {% elif skey == 'after_sales' %}
+  <p class="muted">当前样本未发现售后问题。</p>
+  {% elif skey == 'objections' %}
+  <p class="muted">当前样本未发现主要异议。</p>
+  {% elif skey == 'personas' and metrics.get('no_personas') %}
+  <p class="muted">当前样本未识别到可展示的人群画像，无法确认身份时统一使用「未标注人群」。</p>
+  {% elif skey == 'angles' %}
+  <p class="muted">当前样本未提取到可展示的选题角度。</p>
+  {% elif skey == 'title_patterns' %}
+  <p class="muted">当前样本未提取到可展示的标题模式。</p>
+  {% elif skey == 'structures' %}
+  <p class="muted">当前样本未提取到可展示的内容结构。</p>
+  {% elif skey == 'comment_questions' %}
+  <p class="muted">当前样本未发现评论区高频问题。</p>
+  {% elif skey == 'platform_notes' %}
+  <p class="muted">当前样本未形成可展示的平台差异说明。</p>
+  {% elif skey == 'must_have' %}
+  <p class="muted">当前样本未提取到必须具备的功能需求。</p>
+  {% elif skey == 'nice_to_have' %}
+  <p class="muted">当前样本未提取到加分项需求。</p>
+  {% elif skey == 'small_needs' %}
+  <p class="muted">当前样本未提取到小众需求。</p>
+  {% elif skey == 'complaints' %}
+  <p class="muted">当前样本未提取到抱怨但无明确请求的表达。</p>
+  {% elif skey == 'brands' %}
+  <p class="muted">当前样本未识别到可展示的品牌实体。</p>
+  {% elif skey == 'price_bands' %}
+  <p class="muted">当前样本未出现带单位的明确价格表达。</p>
+  {% elif skey == 'selling_points' %}
+  <p class="muted">当前样本未识别到可展示的卖点表达。</p>
+  {% elif skey == 'comparisons' %}
+  <p class="muted">当前样本未出现同一条内容同时提及两个品牌的对比组合。</p>
+  {% elif skey == 'top_picks' %}
+  <p class="muted">当前样本未形成达到独立证据门槛的推荐好物，未生成推荐清单。</p>
+  {% elif skey == 'by_recipient' %}
+  {% if metrics.get('unmatched_recipients') or metrics.get('unmatched_occasions') %}
+  <p class="muted">当前样本未找到与指定对象/场景匹配的推荐条目，未生成对应分组。</p>
+  {% else %}
+  <p class="muted">当前样本未形成可展示的对象/场景推荐分组。</p>
+  {% endif %}
+  {% elif skey == 'by_budget' %}
+  {% if metrics.get('no_price_items') %}
+  <p class="muted">当前样本的推荐条目未标注可解析的原文价格，已归入「未标注价格/需自行确认预算」。</p>
+  {% else %}
+  <p class="muted">当前样本未形成可展示的预算分档推荐。</p>
+  {% endif %}
+  {% elif skey == 'shopping_tips' %}
+  <p class="muted">当前样本未归纳出有原文证据支持的送礼建议与避坑提醒。</p>
+  {% elif skey == 'overview_changes' %}
+  <p class="muted">本次未生成舆情监控概览。</p>
+  {% elif skey == 'new_topics' %}
+  <p class="muted">本期未发现新增主题（需两期样本达标且存在基础上期快照）。</p>
+  {% elif skey == 'rising_negative' %}
+  <p class="muted">本期未发现负面样本上升的主题。</p>
+  {% elif skey == 'platform_changes' %}
+  <p class="muted">本期未发现平台样本分布变化，或当前平台缺少可展示证据。</p>
+  {% elif metrics.get('threshold_met') == false %}
+  <p class="muted">样本量未达到模板门槛，当前分区暂无主结论条目。</p>
+  {% else %}
+  <p class="muted">本分区暂无条目。</p>
+  {% endif %}
+{% endif %}
+{% endfor %}

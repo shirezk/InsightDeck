@@ -1,0 +1,155 @@
+{% extends "base.html" %}
+{% block title %}效果评估 · 洞察台 InsightDeck{% endblock %}
+{% block eyebrow %}EVALUATION / 黄金集与回归{% endblock %}
+{% block page_heading %}效果评估{% endblock %}
+
+{% block content %}
+<div class="page-intro">
+  <div>
+    <span class="kicker">GOLDEN SET</span>
+    <h2>用人工标准痛点，给提示词版本打分。</h2>
+    <p>为每个关键词维护一组标准痛点（标题与别名），系统按去空白与标点后的标题包含关系匹配历史报告，计算覆盖度与精确度，并按提示词版本汇总对比；不调用 LLM，结果可重复。</p>
+  </div>
+  <div class="toolbar-actions">
+    <a class="btn" href="/usage">用量与反馈</a>
+    <a class="btn" href="/reports">报告中心</a>
+  </div>
+</div>
+
+<section class="card">
+  <div class="card-head row-head">
+    <div>
+      <span class="eyebrow">GOLDEN ITEMS</span>
+      <h3>黄金集条目</h3>
+    </div>
+    <span class="micro-note">覆盖度 = 命中黄金条目 / 黄金条目数 · 精确度 = 命中黄金条目的报告痛点数 / 报告痛点数</span>
+  </div>
+  <form id="goldenForm" class="settings-form" autocomplete="off">
+    <div class="settings-grid cols-3">
+      <label>研究关键词
+        <input type="text" id="goldenKeyword" list="goldenKeywordList" maxlength="60" value="{{ prefill_keyword }}" placeholder="例如：宠物 出行" required>
+        <datalist id="goldenKeywordList">
+          {% for name in keyword_options %}<option value="{{ name }}"></option>{% endfor %}
+        </datalist>
+      </label>
+      <label>标准痛点标题
+        <input type="text" id="goldenTitle" maxlength="200" placeholder="例如：带宠乘车规则不透明" required>
+      </label>
+      <label>别名（逗号分隔，可选）
+        <input type="text" id="goldenAliases" placeholder="例如：带狗坐高铁, 宠物托运">
+      </label>
+    </div>
+    <div class="launch-actions">
+      <button class="btn btn-primary" type="submit" id="goldenSubmit">保存到黄金集</button>
+      <span class="launch-note">同一关键词下标题相同会更新别名；匹配不区分大小写，忽略空格与常见中英文标点。也可以在报告页点击“痛点加入黄金集”批量导入该报告的痛点标题。</span>
+    </div>
+    <p class="form-error" id="goldenError" role="alert" hidden></p>
+  </form>
+  {% if golden_groups %}
+  <div class="table-wrap">
+    <table class="data-table compact">
+      <thead><tr><th>关键词</th><th>标准痛点</th><th>别名</th><th>添加时间</th><th></th></tr></thead>
+      <tbody>
+        {% for group in golden_groups %}
+        {% for item in group["items"] %}
+        <tr>
+          <td>{{ group.keyword }}</td>
+          <td><strong>{{ item.title }}</strong></td>
+          <td>{{ item.aliases | join('、') if item.aliases else '—' }}</td>
+          <td class="mono small nowrap">{{ item.created_at | dt }}</td>
+          <td>
+            <button class="btn btn-small btn-ghost" type="button" data-delete-golden="{{ item.id }}">删除</button>
+          </td>
+        </tr>
+        {% endfor %}
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="muted">还没有黄金集条目。先为已有报告的关键词添加 3–8 条你认可的标准痛点，保存后下方会自动给出评估结果。</p>
+  {% endif %}
+</section>
+
+<section class="card">
+  <div class="card-head row-head">
+    <div>
+      <span class="eyebrow">REGRESSION</span>
+      <h3>按提示词版本汇总</h3>
+    </div>
+    <span class="micro-note">仅统计关键词已维护黄金集的历史报告</span>
+  </div>
+  {% if version_summary %}
+  <div class="table-wrap">
+    <table class="data-table compact">
+      <thead>
+        <tr><th>提示词版本</th><th>评估报告数</th><th>平均覆盖度</th><th>平均精确度</th><th>命中 / 黄金条目累计</th></tr>
+      </thead>
+      <tbody>
+        {% for row in version_summary %}
+        <tr>
+          <td><span class="mono">{{ row.version }}</span></td>
+          <td>{{ row.report_count }}</td>
+          <td><strong>{{ row.avg_coverage_pct }}%</strong></td>
+          <td>{{ row.avg_precision_pct }}%</td>
+          <td>{{ row.golden_matched }} / {{ row.golden_total }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="muted">还没有可评估的报告。先在黄金集中为已有报告的关键词添加至少一条标准痛点。</p>
+  {% endif %}
+</section>
+
+<section class="card">
+  <div class="card-head row-head">
+    <div>
+      <span class="eyebrow">DETAILS</span>
+      <h3>报告评估明细</h3>
+    </div>
+    <span class="micro-note">{% if eval_rows %}最近 {{ eval_rows|length }} 份命中黄金集关键词的报告{% endif %}</span>
+  </div>
+  {% if eval_rows %}
+  <div class="table-wrap">
+    <table class="data-table compact">
+      <thead>
+        <tr>
+          <th>报告</th><th>提示词版本</th><th>覆盖度</th><th>精确度</th>
+          <th>命中黄金条目</th><th>遗漏黄金条目</th><th>额外报告痛点</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in eval_rows %}
+        <tr>
+          <td>
+            <a class="text-link" href="/reports/{{ row.task_id }}">{{ row.keyword }} · {{ row.short_id }}</a>
+            <div class="micro-note">{{ row.created_display }}</div>
+          </td>
+          <td><span class="mono nowrap">{{ row.prompt_version }}</span></td>
+          <td>
+            <strong>{{ row.coverage_pct }}%</strong>
+            <div class="micro-note">{{ row.golden_matched }} / {{ row.golden_total }}</div>
+          </td>
+          <td>
+            {{ row.precision_pct }}%
+            <div class="micro-note">{{ row.report_matched }} / {{ row.report_total }}</div>
+          </td>
+          <td class="cell-note">{{ row.matched_golden | join('、') if row.matched_golden else '—' }}</td>
+          <td class="cell-note">{{ row.missed_golden | join('、') if row.missed_golden else '—' }}</td>
+          <td class="cell-note">{{ row.extra_pain_titles | join('、') if row.extra_pain_titles else '—' }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="empty-state">
+    <span class="empty-mark" aria-hidden="true">∅</span>
+    <h4>暂无评估结果</h4>
+    <p>添加黄金集条目后，只要已有相同关键词的报告，这里会自动按报告与提示词版本计算覆盖度和精确度。</p>
+  </div>
+  {% endif %}
+</section>
+{% endblock %}

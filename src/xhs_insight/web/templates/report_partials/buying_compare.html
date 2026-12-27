@@ -1,0 +1,172 @@
+{% set metrics = view.metrics or {} %}
+{% set dim_names = view.dimension_names or [] %}
+{% set compare_rows = view.compare_rows or [] %}
+
+<div class="report-section-head">
+  <span class="section-num">01</span>
+  <h3>总览对比表</h3>
+  <p>行是对比对象，列是至少两个对象都有样本的核心维度；不汇总跨平台原始互动量</p>
+</div>
+{% if metrics.get('insufficient_targets') %}
+<p class="micro-note">样本不足对象：{{ metrics.get('insufficient_targets')|join('、') }}（未进入对比表，不补写其优缺点）。</p>
+{% endif %}
+{% if compare_rows %}
+<div class="table-wrap">
+  <table class="data-table compact" data-compare-table>
+    <thead>
+      <tr>
+        <th>对比对象</th>
+        <th>样本</th>
+        {% for dim in dim_names %}<th>{{ dim }}</th>{% endfor %}
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in compare_rows %}
+      <tr>
+        <td><strong>{{ row.target }}</strong></td>
+        <td>
+          {% if row.sample_insufficient %}
+          <span class="tag tag-warn">样本不足</span>
+          <span class="micro-note">{{ row.matched_notes }} 篇笔记 / {{ row.matched_comments }} 条评论</span>
+          {% else %}
+          {{ row.matched_notes }} 篇笔记 / {{ row.matched_comments }} 条评论
+          {% endif %}
+        </td>
+        {% for cell in row.cells %}
+        <td>
+          {% if cell.has_sample %}
+          <strong>{{ cell.tendency_label or '观察' }}</strong>
+          <span class="micro-note">（{{ cell.mention_count }} 条证据）</span>
+          <div class="micro-note">{{ cell.summary }}</div>
+          {% else %}—{% endif %}
+        </td>
+        {% endfor %}
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% else %}
+<p class="muted">本次没有可展示的对比对象。</p>
+{% endif %}
+
+{% for row in compare_rows %}
+{% set item = row.item %}
+{% set p = item.get('payload') or {} %}
+<article class="report-pain" id="finding-{{ item.get('item_key') }}">
+  <div class="report-pain-head">
+    <h4>{{ row.target }}</h4>
+    {% include "report_partials/_finding_controls.html" %}
+    {% if row.sample_insufficient %}
+    <span class="tag tag-warn">样本不足</span>
+    {% else %}
+    <span class="tag tag-ok">进入对比表</span>
+    {% endif %}
+  </div>
+  {% if item.get('summary') %}<p class="report-pain-desc">{{ item.get('summary') }}</p>{% endif %}
+  <dl class="report-kv">
+    <div><dt>匹配笔记</dt><dd>{{ row.matched_notes }} 篇</dd></div>
+    <div><dt>匹配评论</dt><dd>{{ row.matched_comments }} 条</dd></div>
+    <div><dt>平台分布</dt><dd>
+      {% for plat, counts in (p.get('platform_counts') or {}).items() %}
+      <span class="tag">{{ platform_label(plat) }} {{ counts.get('notes', 0) }} 篇 / {{ counts.get('comments', 0) }} 条</span>
+      {% else %}<span class="muted">—</span>{% endfor %}
+    </dd></div>
+    <div><dt>原文价格表达</dt><dd>{{ (p.get('price_texts') or [])|join('；') or '—' }}</dd></div>
+    {% if p.get('recommended_scenarios') %}
+    <div><dt>场景建议</dt><dd>{% for s in p.get('recommended_scenarios') %}<span class="tag">{{ s }}</span>{% endfor %}</dd></div>
+    {% endif %}
+  </dl>
+  {% if not row.sample_insufficient and p.get('dimensions') %}
+  <dl class="report-kv">
+    {% for dim, detail in p.get('dimensions').items() %}
+    <div><dt>{{ dim }}</dt><dd>{{ detail.get('tendency_label') or '观察' }} · {{ detail.get('summary') or '—' }}</dd></div>
+    {% endfor %}
+  </dl>
+  {% endif %}
+</article>
+{% endfor %}
+
+<div class="report-section-head">
+  <span class="section-num">02</span>
+  <h3>逐维度对比</h3>
+  <p>仅展示至少两个对象都有样本的维度；单对象维度只在对象描述中出现</p>
+</div>
+{% if view.dimensions %}
+  {% for item in view.dimensions %}
+  {% set p = item.get('payload') or {} %}
+  <article class="report-pain" id="finding-{{ item.get('item_key') }}">
+    <div class="report-pain-head">
+      <h4>{{ item.get('title') }}</h4>
+      {% include "report_partials/_finding_controls.html" %}
+      <span class="tag">{{ item.get('frequency', 0) }} 条独立证据</span>
+    </div>
+    {% if item.get('summary') %}<p class="report-pain-desc">{{ item.get('summary') }}</p>{% endif %}
+    <dl class="report-kv">
+      {% for target, detail in (p.get('targets') or {}).items() %}
+      <div>
+        <dt>{{ target }}</dt>
+        <dd>
+          <span class="tag">{{ detail.get('tendency_label') or '观察' }}</span>
+          {{ detail.get('summary') or '—' }}
+          {% if detail.get('pros') %}<span class="micro-note">优点：{{ detail.get('pros')|join('；') }}</span>{% endif %}
+          {% if detail.get('cons') %}<span class="micro-note">问题：{{ detail.get('cons')|join('；') }}</span>{% endif %}
+          {% if detail.get('price_texts') %}<span class="micro-note">价格表达：{{ detail.get('price_texts')|join('；') }}</span>{% endif %}
+        </dd>
+      </div>
+      {% endfor %}
+    </dl>
+  </article>
+  {% endfor %}
+{% else %}
+<p class="muted">当前样本尚未形成在两个及以上对象都有证据的对比维度。</p>
+{% endif %}
+
+<div class="report-section-head">
+  <span class="section-num">03</span>
+  <h3>场景建议</h3>
+  <p>按使用场景列出样本中更适合的对象，样本不足时不给推荐</p>
+</div>
+{% if view.scenarios %}
+  {% for item in view.scenarios %}
+  {% set p = item.get('payload') or {} %}
+  <article class="report-pain" id="finding-{{ item.get('item_key') }}">
+    <div class="report-pain-head">
+      <h4>{{ item.get('title') }}</h4>
+      {% include "report_partials/_finding_controls.html" %}
+      <span class="tag">{{ item.get('frequency', 0) }} 条独立证据</span>
+    </div>
+    {% if item.get('summary') %}<p class="report-pain-desc">{{ item.get('summary') }}</p>{% endif %}
+    <dl class="report-kv">
+      {% for target, detail in (p.get('recommendations') or {}).items() %}
+      <div>
+        <dt>{{ target }}</dt>
+        <dd><span class="tag">{{ detail.get('tendency_label') or '观察' }}</span> {{ detail.get('summary') or '—' }}</dd>
+      </div>
+      {% endfor %}
+    </dl>
+  </article>
+  {% endfor %}
+{% else %}
+<p class="muted">没有明确的场景样本，本次未生成场景推荐。</p>
+{% endif %}
+
+<div class="report-section-head">
+  <span class="section-num">04</span>
+  <h3>购前问题</h3>
+  <p>下单前建议核实的 3–5 个关键问题，每条带证据来源</p>
+</div>
+{% if view.decisions %}
+  {% for item in view.decisions %}
+  <article class="report-pain" id="finding-{{ item.get('item_key') }}">
+    <div class="report-pain-head">
+      <span class="report-rank">{{ "%02d"|format(loop.index) }}</span>
+      <h4>{{ item.get('title') }}</h4>
+      {% include "report_partials/_finding_controls.html" %}
+    </div>
+    {% if item.get('summary') %}<p class="report-pain-desc">{{ item.get('summary') }}</p>{% endif %}
+  </article>
+  {% endfor %}
+{% else %}
+<p class="muted">样本不足，本次未生成购前问题。</p>
+{% endif %}

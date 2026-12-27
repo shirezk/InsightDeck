@@ -1,0 +1,197 @@
+{% extends "base.html" %}
+{% block title %}数据源健康 · 洞察台 InsightDeck{% endblock %}
+{% block eyebrow %}HEALTH / 熔断与限流{% endblock %}
+{% block page_heading %}数据源健康{% endblock %}
+
+{% block content %}
+<div class="page-intro">
+  <div>
+    <span class="kicker">RESILIENCE MONITOR</span>
+    <h2>数据源坏了，任务不该跟着坏。</h2>
+    <p>每个数据源有独立熔断器与限流窗口；认证失效、验证码或额度耗尽会打开熔断并等待你手动确认后重置。</p>
+  </div>
+  <div class="toolbar-actions">
+    <button class="btn" type="button" id="checkLoginStatus">检查登录状态</button>
+    <button class="btn btn-ghost" type="button" id="refreshHealth">刷新页面</button>
+  </div>
+</div>
+
+<div class="health-list">
+  {% for row in rows %}
+  <article class="card health-card">
+    <div class="health-head">
+      <div class="health-title">
+        <div class="health-title-line">
+          <span class="source-name">{{ row.source_id }}</span>
+          <span class="status-pill tone-{{ STATE_TONES.get(row.state, 'quiet') }}">
+            <span class="dot"></span>{{ STATE_LABELS.get(row.state, row.state) }}
+          </span>
+        </div>
+        <span class="source-type">{{ SOURCE_TYPE_LABELS.get(row.type, row.type) }} · 优先级 {{ row.priority }}</span>
+      </div>
+      <div class="health-actions">
+        {% if row.enabled and row.source_id in qr_login_source_ids %}
+        <button class="btn btn-small" type="button" data-login-qr="{{ row.source_id }}">扫码登录</button>
+        {% endif %}
+        {% if row.type != 'manual' and row.enabled %}
+        <button class="btn btn-small" type="button" data-reset-source="{{ row.source_id }}">重置熔断</button>
+        <button class="btn btn-small" type="button" data-reset-rate-limit="{{ row.source_id }}">重置限流</button>
+        {% endif %}
+      </div>
+    </div>
+    {% if row.type != 'manual' %}
+    <div class="login-line">
+      <span class="micro-note">登录 / 可用状态：</span>
+      <span class="status-pill tone-quiet" data-login-status="{{ row.source_id }}">
+        <span class="dot"></span>检查中…
+      </span>
+      <span class="micro-note" data-login-detail="{{ row.source_id }}"></span>
+    </div>
+    {% endif %}
+    {% if row.enabled and row.source_id in qr_login_source_ids %}
+    <div class="qr-login-panel" data-qr-panel="{{ row.source_id }}" hidden>
+      <img class="qr-login-image" alt="登录二维码" data-qr-image="{{ row.source_id }}">
+      <div class="qr-login-info">
+        <strong data-qr-title="{{ row.source_id }}">扫码 / 浏览器登录</strong>
+        <p class="micro-note" data-qr-message="{{ row.source_id }}">点击“扫码登录”开始登录流程。</p>
+        <p class="micro-note">扫码登录时请使用对应 App 扫码并确认；若该平台打开浏览器登录窗口，请在窗口内完成扫码或确认。会话过期后可点刷新重新获取，登录成功后会自动刷新状态并尝试重置熔断。</p>
+        <div class="toolbar-actions">
+          <button class="btn btn-small" type="button" data-qr-refresh="{{ row.source_id }}">刷新二维码</button>
+          <button class="btn btn-small btn-ghost" type="button" data-qr-cancel="{{ row.source_id }}">收起</button>
+        </div>
+      </div>
+    </div>
+    {% endif %}
+    {% set proc = process_statuses.get(row.source_id) %}
+    {% if proc %}
+    <div class="process-line" data-process-panel="{{ row.source_id }}">
+      <span class="micro-note">本机 MCP 进程：</span>
+      <span class="status-pill tone-{% if proc.running %}{% if proc.owned %}ok{% else %}sky{% endif %}{% elif not proc.binary_exists %}danger{% else %}quiet{% endif %}" data-process-status="{{ row.source_id }}">
+        <span class="dot"></span>{% if proc.running %}{% if proc.owned %}运行中 · PID {{ proc.pid }}{% else %}运行中（外部启动）{% endif %}{% elif not proc.binary_exists %}未找到启动程序{% else %}已停止{% endif %}
+      </span>
+      <button class="btn btn-small" type="button" data-process-action="start" data-process-source="{{ row.source_id }}" {% if proc.running %}disabled{% endif %}>启动</button>
+      <button class="btn btn-small" type="button" data-process-action="restart" data-process-source="{{ row.source_id }}" {% if not proc.running %}disabled{% endif %}>重启</button>
+      <button class="btn btn-small btn-ghost" type="button" data-process-action="stop" data-process-source="{{ row.source_id }}" {% if not proc.running or proc.external %}disabled{% endif %} title="{% if proc.external %}外部启动的进程不由应用停止{% endif %}">停止</button>
+      {% if proc.last_error %}<span class="micro-note process-error" data-process-error="{{ row.source_id }}">{{ proc.last_error }}</span>{% endif %}
+    </div>
+    {% endif %}
+    {% if row.type in ['mcp', 'cli'] and row.source_id not in paid_locked_sources %}
+    <div class="source-config-row">
+      <button class="btn btn-small" type="button" data-toggle-source="{{ row.source_id }}" data-source-enabled="{{ '1' if row.enabled else '0' }}">
+        {% if row.enabled %}停用{% else %}启用{% endif %}
+      </button>
+      <label class="priority-field">采集优先级
+        <input type="number" min="0" max="99" value="{{ row.priority }}" data-source-priority="{{ row.source_id }}" aria-label="{{ row.source_id }} 采集优先级">
+      </label>
+      <button class="btn btn-small btn-ghost" type="button" data-save-priority="{{ row.source_id }}">保存优先级</button>
+      <span class="micro-note">数值越小越优先；启用中的源优先级不可重复，修改即时生效并保存到本机数据库。</span>
+    </div>
+    {% elif row.source_id in paid_locked_sources %}
+    <p class="micro-note">付费数据源 · 第一阶段保持关闭，不提供页面启用入口。</p>
+    {% endif %}
+    {% if row.enabled and row.type != 'manual' %}
+    <dl class="kv-grid health-kv">
+      <div><dt>连续失败 / 软失败</dt><dd>{{ row.consecutive_failures }} / {{ row.consecutive_soft_failures }}</dd></div>
+      <div><dt>最近错误类型</dt><dd>{{ row.last_error_type or '—' }}</dd></div>
+      <div>
+        <dt>下次探测</dt>
+        <dd>
+          {% if row.manual_reset_required %}需手动重置
+          {% elif row.next_probe_at %}{{ row.next_probe_at|dt }}
+          {% else %}—{% endif %}
+        </dd>
+      </div>
+      <div><dt>上次成功</dt><dd>{{ row.last_success_at|dt }}</dd></div>
+      <div>
+        <dt>窗口用量（分 / 时 / 天）</dt>
+        <dd>{% if row.usage %}{{ row.usage.minute }} / {{ rl_cfg.max_requests_per_minute }} · {{ row.usage.hour }} / {{ rl_cfg.max_requests_per_hour }} · {{ row.usage.day }} / {{ rl_cfg.max_requests_per_day }}{% else %}—{% endif %}</dd>
+      </div>
+      <div><dt>半开连续成功</dt><dd>{{ row.half_open_successes }}</dd></div>
+    </dl>
+    {% if row.last_error %}<p class="micro-note error-note">最近错误：{{ row.last_error }}</p>{% endif %}
+    {% else %}
+    <p class="micro-note">
+      {% if row.type == 'manual' %}人工兜底永远可用，不参与熔断与限流。{% else %}该数据源当前未启用，不参与采集降级链。{% endif %}
+    </p>
+    {% endif %}
+  </article>
+  {% endfor %}
+</div>
+
+<details class="card collapsible policy-card" id="resiliencePolicy">
+  <summary class="collapsible-summary">
+    <div class="collapsible-title">
+      <span class="eyebrow">POLICY</span>
+      <h3>熔断、限流与采集预算</h3>
+    </div>
+    <span class="collapsible-meta">当前 {{ rl_cfg.max_requests_per_minute }}/分 · {{ rl_cfg.max_requests_per_hour }}/时 · {{ rl_cfg.max_requests_per_day }}/天 <span class="chevron" aria-hidden="true">▾</span></span>
+  </summary>
+  <div class="collapsible-body">
+    <p class="micro-note form-note-top">修改即时生效并保存到本机数据库，重启后保留。本地限流不计入熔断失败；触及限流会跳过当前源并尝试下一个源。认证、验证码、策略拦截与额度耗尽类熔断必须手动重置。</p>
+    <form id="resilienceForm" class="settings-form" autocomplete="off">
+      <fieldset class="form-section">
+        <legend class="form-section-title">限流窗口</legend>
+        <div class="settings-grid">
+          <label>每分钟请求上限
+            <input type="number" id="rlMinute" min="1" max="1000" value="{{ rl_cfg.max_requests_per_minute }}" required>
+          </label>
+          <label>每小时请求上限
+            <input type="number" id="rlHour" min="1" max="100000" value="{{ rl_cfg.max_requests_per_hour }}" required>
+          </label>
+          <label>每天请求上限
+            <input type="number" id="rlDay" min="1" max="1000000" value="{{ rl_cfg.max_requests_per_day }}" required>
+          </label>
+          <label>同源最小间隔（毫秒）
+            <input type="number" id="rlMinInterval" min="0" max="600000" value="{{ rl_cfg.min_interval_ms }}" required>
+          </label>
+          <label>同源随机延迟上限（毫秒）
+            <input type="number" id="rlRandomDelay" min="0" max="600000" value="{{ rl_cfg.max_random_delay_ms }}" required>
+          </label>
+        </div>
+      </fieldset>
+      <fieldset class="form-section">
+        <legend class="form-section-title">采集预算</legend>
+        <div class="settings-grid">
+          <label>任务采集总预算（秒）
+            <input type="number" id="taskDeadline" min="5" max="86400" step="any" value="{{ res_cfg.task_deadline_s }}" required>
+          </label>
+          <label>单源采集预算（秒）
+            <input type="number" id="sourceDeadline" min="1" max="86400" step="any" value="{{ res_cfg.source_deadline_s }}" required>
+          </label>
+        </div>
+      </fieldset>
+      <fieldset class="form-section">
+        <legend class="form-section-title">熔断策略</legend>
+        <div class="settings-grid">
+          <label>连续失败熔断阈值
+            <input type="number" id="breakerThreshold" min="1" max="100" value="{{ res_cfg.breaker.failure_threshold }}" required>
+          </label>
+          <label>窗口内失败次数
+            <input type="number" id="breakerWindow" min="1" max="1000" value="{{ res_cfg.breaker.failure_window }}" required>
+          </label>
+          <label>失败统计窗口（秒）
+            <input type="number" id="breakerWindowS" min="1" max="86400" value="{{ res_cfg.breaker.failure_window_s }}" required>
+          </label>
+          <label>普通熔断冷却（秒）
+            <input type="number" id="breakerOpen" min="0" max="86400" value="{{ res_cfg.breaker.open_duration_s }}" required>
+          </label>
+          <label>限流熔断冷却（秒）
+            <input type="number" id="breakerOpenRate" min="0" max="86400" value="{{ res_cfg.breaker.open_duration_rate_limit_s }}" required>
+          </label>
+          <label>认证/额度熔断冷却（秒）
+            <input type="number" id="breakerOpenAuth" min="0" max="86400" value="{{ res_cfg.breaker.open_duration_auth_s }}" required>
+          </label>
+          <label>半开连续成功次数
+            <input type="number" id="breakerSuccess" min="1" max="20" value="{{ res_cfg.breaker.success_threshold }}" required>
+          </label>
+        </div>
+      </fieldset>
+      <div class="launch-actions">
+        <button class="btn btn-primary" type="submit" id="resilienceSubmit">保存参数</button>
+        <span class="launch-note">修改后立即应用于当前进程并写入本机数据库。</span>
+      </div>
+      <p class="form-error" id="resilienceError" role="alert" hidden></p>
+    </form>
+  </div>
+</details>
+{% endblock %}
