@@ -6,6 +6,9 @@
 
 项目当前以个人本地研究为主要场景：**只读、低频、单机单用户**，数据默认保存在本机 SQLite，不对外提供服务。为了兼容已有安装方式，Python 包名、CLI 命令和便携版可执行文件仍保留为 `xhs_insight` / `xhs-insight`，界面与导出品牌名称已升级为「洞察台 InsightDeck」。
 
+> **开源协议**：[Apache License 2.0](LICENSE) · Copyright 2026 shirezk  
+> 运行时会按配置使用第三方 MCP 工具、模型 API 与平台服务，详见[第三方服务与开源组件](#第三方服务与开源组件)。
+
 ---
 
 ## 目录
@@ -15,6 +18,7 @@
 - [快速开始](#快速开始)
 - [配置说明](#配置说明)
 - [数据源说明](#数据源说明)
+- [第三方服务与开源组件](#第三方服务与开源组件)
 - [分析模板](#分析模板)
 - [自动分块、费用预估与计价](#自动分块费用预估与计价)
 - [报告中心与历史版本](#报告中心与历史版本)
@@ -27,6 +31,7 @@
 - [Windows 便携版构建](#windows-便携版构建)
 - [已知限制](#已知限制)
 - [常见问题](#常见问题)
+- [开源协议](#开源协议)
 - [免责声明](#免责声明)
 
 ---
@@ -265,10 +270,55 @@ Copy-Item .env.example .env
 
 **本地 MCP / 浏览器工具说明**
 
-- `tools/xiaohongshu-mcp/`、`tools/bilibili-mcp/` 等第三方可执行文件与依赖体积较大、可能涉及单独的许可，**不包含在本仓库**，需要按 `config.example.yaml` 的注释在本机准备。
+- `tools/xiaohongshu-mcp/`、`tools/bilibili-mcp/` 等第三方可执行文件与依赖体积较大、可能涉及单独的许可，**不包含在本仓库**，需要按 `config.example.yaml` 的注释在本机准备；第三方项目的许可与使用条件见下一节。
 - 应用会自动托管配置了 `managed_process` 的本机 MCP 进程，退出时只停止自己拉起的进程，并使用 Windows Job Object 避免留下孤儿进程。
 - 浏览器源使用系统安装的 Edge/Chrome（不下载 Chromium），登录态保存在本机 `data/browser_profiles/`，不会进入打包压缩包。
 - 所有平台适配器只允许只读工具（搜索、详情、评论、状态查询）；写操作工具会在配置校验阶段被拒绝。
+
+---
+
+## 第三方服务与开源组件
+
+InsightDeck 自身代码以 **Apache License 2.0** 开源（见 [LICENSE](LICENSE)）。程序运行时会按配置连接以下**独立的第三方服务、MCP 工具与开源组件**：它们不在本仓库内分发（`tools/`、API Key、登录态、浏览器 Profile 与采集数据均不入库），分别受各自许可证、服务条款与隐私政策约束。本项目与这些平台、项目或厂商**没有隶属、合作或背书关系**；第三方接口、价格与许可可能变化，使用前请核对官方页面。
+
+### 数据源与 MCP 工具
+
+| 第三方项目 / 服务 | 对应数据源 | 用途 | 接入方式 | 许可 / 费用（以官方为准） | 本仓库是否包含 |
+|---|---|---|---|---|---|
+| [xpzouying/xiaohongshu-mcp](https://github.com/xpzouying/xiaohongshu-mcp) | `xpzouying_xhs` | 小红书只读搜索、笔记详情与评论 | 本机 HTTP MCP，可托管 `xiaohongshu-mcp.exe`；需本机扫码登录 | 上游 **Apache-2.0**；免费使用（依赖本机登录态与平台规则） | 否，需准备 `tools/xiaohongshu-mcp/` |
+| OpenAny 研究型 MCP（`@openanysi/xiaohongshu-research-mcp`）及 OpenAny 网关 | `openany_xhs` | 无 Cookie 的小红书研究采集与评论补充 | `npx` 启动 stdio MCP；评论走 OpenAny 网关 HTTPS 接口；需要 `OPENANY_API_KEY` | **商业服务**，按量计费（搜索/评论均按次计费）；以其服务条款为准 | 否，需自行开通服务并配置 Key |
+| [adoresever/bilibili-mcp](https://github.com/adoresever/bilibili-mcp) | `bilibili_free` | B站搜索、评论、视频字幕只读采集 | 本地 stdio MCP（`tools/bilibili-mcp/mcp_server.py`）；需本机扫码登录 | 上游 **MIT**；免费 | 否，需自行准备脚本与 Python 依赖（如 `bilibili-api-python`） |
+| [qinyuanpei/mcp-server-weibo](https://github.com/qinyuanpei/mcp-server-weibo) | `weibo_free` | 微博搜索、评论等只读接口 | 本项目只读包装器 `xhs_insight.adapters.weibo_mcp_server` 调用上游包；需本机登录 | 上游 **MIT**（以其仓库 LICENSE 为准）；免费 | 否，需在环境中安装 `mcp-server-weibo` 等依赖 |
+| 知乎 / 抖音浏览器 worker（本项目内置） | `zhihu_free` / `douyin_free` | 通过系统 Edge/Chrome 访问公开页面并提取内容 | 本项目 `adapters/zhihu_worker.py`、`douyin_worker.py`，依赖 Playwright；使用本机持久化 Profile | 本项目代码；页面数据与访问行为受对应平台条款约束 | 是（代码）；浏览器与登录态不入库 |
+| [DeepSeek 开放平台](https://api.deepseek.com) | 主分析模型 / 可选检索补充 | 默认 `deepseek-flash` 分析、DeepSeek Search / Fetch 网页补充、官方价格估算 | OpenAI 兼容 HTTP API；可选 Search / Fetch 接口 | **商业 API**，按 token / 成功请求计费；以其官方条款与价目为准 | 否，需要 `DEEPSEEK_API_KEY` |
+| MiMo API（可选备用模型） | 备用模型 | 主模型失败时切换分析 | OpenAI 兼容 HTTP API，默认关闭 | **商业 API**；需自行配置 `MIMO_API_KEY` / `MIMO_BASE_URL` | 否 |
+| 演示数据源 `demo_xhs` | 演示模式 | 本地合成样例与规则分析 | 内置 fixture，不请求外部网络 | 本项目代码 | 是 |
+
+> 说明：小红书、B站、微博、抖音、知乎等平台名称与商标归各自权利人所有。本项目只通过公开页面或第三方工具进行只读采集，不绕过验证码、付费墙或访问控制；登录 Cookie、浏览器 Profile、API Key 与采集数据只保存在本机，不随仓库或便携版压缩包分发。
+
+### 主要开源依赖
+
+以下为项目直接使用的主要第三方开源库；**完整依赖与版本范围以 [`pyproject.toml`](pyproject.toml) 为准，具体许可证以各发行包自带的 LICENSE 为准**：
+
+| 组件 | 用途 | 许可证（以发行包为准） |
+|---|---|---|
+| FastAPI / Uvicorn / Jinja2 | Web 服务、ASGI、页面模板 | MIT / BSD-3-Clause / BSD-3-Clause |
+| Pydantic | 数据模型与请求校验 | MIT |
+| httpx / Typer / Rich | HTTP 客户端、CLI、终端输出 | BSD-3-Clause / MIT / MIT |
+| Playwright / BeautifulSoup4 | 知乎、抖音浏览器 worker 与 HTML 解析 | Apache-2.0 / MIT |
+| MCP Python SDK（`mcp`） | stdio MCP 客户端与本地 MCP 服务 | 以发行包许可证为准（可选依赖 `.[mcp]`） |
+| PyYAML / python-dotenv / python-multipart / Markdown / tzdata | 配置、上传、导出与报告渲染 | MIT / BSD-3-Clause / Apache-2.0 / BSD-3-Clause / Apache-2.0 |
+| pytest / pytest-asyncio | 自动化测试（仅开发） | MIT / Apache-2.0 |
+| PyInstaller | Windows 便携版打包（仅构建期使用） | 以安装版本许可证为准（含 bootloader 例外条款） |
+
+前端页面未引入第三方 JavaScript/CSS 框架或 CDN 资源，使用原生 HTML / CSS / JavaScript；图标为内联 SVG。便携版打包时会把部分 Python 依赖带入可执行目录，若你对外分发本项目的构建产物，请同时遵守这些第三方依赖的许可证与 NOTICE 要求。
+
+### 使用第三方工具与分发注意事项
+
+- **不要分发凭据与私有数据**：`.env`、Cookie、登录态、`config/config.yaml`、`data/`、`reports/`、`tools/` 均已排除在 Git 与便携版压缩包之外，请勿手动上传或打包。
+- **第三方许可独立**：上述 MCP 项目、模型 API 与平台服务不由本项目授权；如你修改或再分发第三方工具，应遵守其各自许可证（如 xpzouying/xiaohongshu-mcp 为 Apache-2.0，bilibili-mcp、mcp-server-weibo 为 MIT，最终以各自仓库为准）。
+- **合规使用**：仅用于个人学习与合法研究；遵守平台服务条款、robots 协议、著作权与个人信息保护相关法律法规，不要绕过验证码、付费墙或风控，不要用于批量营销、骚扰、转售数据或侵权用途。
+- **稳定性与费用风险**：第三方平台可能随时调整页面、接口、登录策略或风控规则，MCP 服务也可能超时、限流或下线；模型 API 与 OpenAny 等付费服务按实际使用计费，本项目不对第三方服务可用性、数据完整性或费用负责。
 
 ---
 
@@ -457,6 +507,8 @@ InsightDeck/
 ├── .env.example                # 环境变量模板（实际 .env 不提交）
 ├── packaging/                  # PyInstaller 便携版构建脚本与 spec
 ├── scripts/poc/                # 真实环境 POC 验证脚本
+├── LICENSE                     # Apache License 2.0 许可证全文
+├── NOTICE                      # 项目版权与第三方边界声明
 ├── pyproject.toml
 └── README.md
 ```
@@ -566,6 +618,18 @@ powershell -ExecutionPolicy Bypass -File packaging\build.ps1
 .\.venv\Scripts\xhs-insight.exe purge --older-than-days 7 --dry-run
 .\.venv\Scripts\xhs-insight.exe purge --older-than-days 7
 ```
+
+---
+
+## 开源协议
+
+本项目采用 **Apache License 2.0** 开源，版权归 `shirezk` 所有（Copyright 2026 shirezk）。
+
+- 许可证全文：[LICENSE](LICENSE)
+- 项目声明：[NOTICE](NOTICE)
+- 你可以自由使用、修改和分发本项目（包括商业用途），但需要保留版权声明、许可证副本与 `NOTICE` 声明，并对修改过的文件作出说明。
+- Apache 2.0 包含明确的**专利授权**条款与**商标不授权**条款；如发生专利诉讼，相关专利授权可能终止。
+- 第三方 MCP 工具、模型 API、平台服务与依赖库不在本项目许可证覆盖范围内，详见[第三方服务与开源组件](#第三方服务与开源组件)。
 
 ---
 

@@ -7,7 +7,12 @@ name = "xhs-insight"
 version = "1.0.0"
 description = "洞察台 InsightDeck：本地多平台用户洞察工作台（Web + CLI）"
 readme = "README.md"
+license = { text = "Apache-2.0" }
 requires-python = ">=3.11"
+classifiers = [
+  "License :: OSI Approved :: Apache Software License",
+  "Programming Language :: Python :: 3",
+]
 dependencies = [
   "fastapi>=0.115",
   "uvicorn>=0.30",

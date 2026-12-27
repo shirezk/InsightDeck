@@ -1,0 +1,10 @@
+InsightDeck
+Copyright 2026 shirezk
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This repository contains the original source code of InsightDeck. Third-party
+MCP tools, model API services, platform services, and open-source dependencies
+used at runtime are not bundled in this repository and remain subject to their
+own licenses, service terms, and privacy policies. See the "第三方服务与开源组件"
+section in README.md for details.
