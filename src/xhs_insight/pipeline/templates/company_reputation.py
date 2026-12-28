@@ -966,7 +966,59 @@ class CompanyReputationStrategy(TemplateStrategy):
             dimension_stats = list(metrics.get("dimension_stats") or [])
 
         company_name = str(metrics.get("company_name") or ctx.params.get("company_name") or ctx.request.keyword)
+        aliases = as_str_list(
+            metrics.get("company_aliases") or ctx.params.get("company_aliases"),
+            max_items=8,
+            max_length=40,
+        )
         job_role = str(metrics.get("job_role") or ctx.params.get("job_role") or "")
+        period = str(metrics.get("period") or ctx.params.get("period") or "")
+        mode = str(
+            metrics.get("business_info_mode")
+            or ctx.params.get("business_info_mode")
+            or "web_search"
+        )
+        # 重启后仅能从 report_findings 重建 sections，样本口径/门槛/岗位偏好需从任务语料与参数恢复
+        if state is None or not isinstance(metrics.get("samples"), dict):
+            stored_notes = list(ctx.repo.load_notes(ctx.task_id))
+            stored_comments = list(ctx.repo.load_comments(ctx.task_id))
+            filtered_notes, filtered_comments, relevance_stats = filter_company_corpus(
+                stored_notes,
+                stored_comments,
+                company_name=company_name,
+                aliases=aliases,
+            )
+            samples = sample_metrics(ctx, notes=filtered_notes, comments=filtered_comments)
+            thresholds = dict(ctx.definition.thresholds or self.definition.thresholds or {})
+            threshold_met, missing, notes_met, comments_met = check_or_thresholds(thresholds, samples)
+            metrics.update(
+                {
+                    "company_name": company_name,
+                    "company_aliases": aliases,
+                    "job_role": job_role,
+                    "period": period,
+                    "business_info_mode": mode,
+                    "search_keywords": company_search_keywords(
+                        company_name,
+                        aliases,
+                        job_role=job_role,
+                        existing_keyword=ctx.request.keyword,
+                    ),
+                    "relevance_filter": relevance_stats,
+                    "samples": samples,
+                    "threshold_met": threshold_met,
+                    "missing_thresholds": missing,
+                    "notes_threshold_met": notes_met,
+                    "comments_threshold_met": comments_met,
+                    "min_evidence_per_item": max(
+                        1, int(thresholds.get("min_evidence_per_item", 2) or 2)
+                    ),
+                    "selected_dimensions": as_str_list(
+                        ctx.params.get("focus_dimensions"), max_items=7, max_length=24
+                    )
+                    or list(COMPANY_DIMENSIONS),
+                }
+            )
         samples = metrics.get("samples") or sample_metrics(ctx)
         threshold_met = bool(metrics.get("threshold_met", True))
         summary = self._build_summary(
@@ -979,6 +1031,37 @@ class CompanyReputationStrategy(TemplateStrategy):
         )
 
         limitations = list(result.limitations or [])
+        if not limitations:
+            limitations = [
+                "本报告基于公开笔记与评论样本，不代表全量员工或用户评价；样本偏差、刷评、控评与时效性均可能影响结果。",
+                "口碑观点为公开样本中的用户表达；事实与观点已分层，请结合原文与官方公示核对，不要仅凭本报告作出决定。",
+                "工商信息以国家企业信用信息公示系统等官方公开信息为准；认缴注册资本不等于实缴资本或公司实力。",
+                "本报告由 AI 辅助生成，不构成法律评价、质量鉴定、投资建议或录用建议。",
+            ]
+            if mode == "web_search":
+                limitations.append("网页搜索得到的工商信息仅为候选值，需人工核对官方公示后再作判断。")
+            if mode == "off":
+                limitations.append("本次未查询工商信息，报告仅包含公开口碑样本。")
+            if not job_role:
+                limitations.append("未填写目标岗位/部门，无法区分部门差异；大型公司建议补充岗位/部门后重新分析。")
+            relevance_stats = metrics.get("relevance_filter") or {}
+            if isinstance(relevance_stats, dict):
+                if relevance_stats.get("applied"):
+                    limitations.append(
+                        f"已按公司名/别名过滤与目标公司无关的公开内容：剔除笔记 "
+                        f"{relevance_stats.get('dropped_notes', 0)} 篇、评论 "
+                        f"{relevance_stats.get('dropped_comments', 0)} 条，结论仅基于提及目标公司的样本。"
+                    )
+                if relevance_stats.get("no_entity_match"):
+                    limitations.append(
+                        "样本中未直接出现公司名或别名，可能为上下文提及或存在同名歧义，请人工核对相关性与工商身份。"
+                    )
+            if not threshold_met:
+                limitations.append(
+                    f"样本量未达建议门槛（有效笔记 {samples.get('notes', 0)} / 有效评论 "
+                    f"{samples.get('comments', 0)}；建议至少 {self.definition.thresholds.get('min_notes', 0)} "
+                    f"篇笔记或 {self.definition.thresholds.get('min_comments', 0)} 条评论），结论仅作观察参考。"
+                )
         if facts_view.get("available") and not facts_view.get("has_verified_business_info"):
             limitations.append(
                 "当前工商信息尚未人工核验（状态："

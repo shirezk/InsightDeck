@@ -371,7 +371,8 @@ def test_company_reputation_end_to_end_report_facts_and_api(tmp_path: Path, monk
         assert search.status_code == 400
         assert search.json()["code"] == "WEB_SUPPLEMENT_DISABLED"
 
-        # 保存工商信息后重新生成报告：新版本写入历史表且报告含核验事实
+        # 模拟服务重启后再重新生成报告：内存缓存清空，需从 findings 与语料恢复样本口径
+        runtime.orchestrator._template_results.pop(task_id, None)
         asyncio.run(runtime.orchestrator.report_task(task_id))
         history = runtime.repo.list_report_history(task_id)
         assert len(history) >= 2
@@ -380,6 +381,12 @@ def test_company_reputation_end_to_end_report_facts_and_api(tmp_path: Path, monk
         new_doc = json.loads(new_report["json"])
         new_metrics = new_doc["template_payload"]["metrics"]
         assert new_metrics["company_facts"]["verification_status"] == "official_verified"
+        assert new_metrics["samples"]["notes"] == 12
+        assert new_metrics["threshold_met"] is True
+        assert "12 篇公开笔记" in new_doc["summary"]
+        assert "产品经理" in new_doc["summary"]
+        assert "未填写目标岗位/部门" not in new_report["markdown"]
+        assert new_metrics["ai_generation"]["generated_at"]
         assert "1000万元人民币" in new_report["markdown"]
         assert "国家企业信用信息公示系统" in new_report["markdown"]
         assert "某某投资有限公司" in new_report["markdown"]
