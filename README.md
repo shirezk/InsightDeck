@@ -13,6 +13,7 @@
 
 ## 目录
 
+- [界面预览](#界面预览)
 - [核心能力](#核心能力)
 - [架构与技术栈](#架构与技术栈)
 - [快速开始](#快速开始)
@@ -33,6 +34,20 @@
 - [常见问题](#常见问题)
 - [开源协议](#开源协议)
 - [免责声明](#免责声明)
+
+---
+
+## 界面预览
+
+> 以下截图使用本地合成/虚构测试数据（示例公司「清闲科技有限公司」与示例工商来源），仅作界面与流程示意，不含真实用户、账号或客户数据。
+
+| 概览与公司口碑模板 | 工商信息核验 |
+|---|---|
+| ![概览与公司口碑模板](assets/screenshots/overview.png) | ![工商信息核验](assets/screenshots/company-facts-panel.png) |
+
+| 公司口碑与背调报告 | 职场维度与原文证据 |
+|---|---|
+| ![公司口碑与背调报告](assets/screenshots/company-report.png) | ![职场维度与原文证据](assets/screenshots/company-report-dimensions.png) |
 
 ---
 
@@ -518,6 +533,7 @@ InsightDeck/
 │   ├── config.py               # 配置加载与校验
 │   ├── models.py               # Pydantic 模型
 │   └── orchestrator.py         # 任务状态机与主流程编排
+├── assets/screenshots/         # README 界面截图（合成/虚构测试数据，不含私有内容）
 ├── tests/                      # 单元、集成与页面测试
 ├── config/config.example.yaml  # 配置示例（实际 config.yaml 不提交）
 ├── .env.example                # 环境变量模板（实际 .env 不提交）
@@ -543,7 +559,7 @@ InsightDeck/
 - **仓库边界**：本仓库只包含源码、测试、配置示例与构建脚本；以下私有/运行时内容已通过 `.gitignore` 排除，不随仓库分发：
   - 密钥与登录态：`.env`、`cookies.json`、`bili_credential.json`、`config/config.yaml`、`tools/` 下的凭证与本地工具
   - 数据与产物：`data/`、`reports/`、`dist/`、`build/`、`*.db`、`*.sqlite3`、日志
-  - 个人内容与内部资料：个人图文素材、报告截图、内部方案文档等
+  - 个人内容与内部资料：个人图文素材、报告截图、内部方案文档等；README 中的界面截图仅使用合成/虚构示例数据
 - **AI 声明**：报告固定包含“由 AI 辅助分析，仅基于本次样本”的声明；公司口碑报告还会在页面、Markdown/HTML/JSON/CSV 与 ZIP `AI_STATEMENT.txt` 中显式标注 AI 生成；结论不代表全平台，也不构成法律评价、质量鉴定、医疗或投资建议。
 
 ---
